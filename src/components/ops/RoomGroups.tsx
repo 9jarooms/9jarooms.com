@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Check, Globe, EyeOff, Layers, ImageOff, Pencil, X, RefreshCw, Plus, Trash2 } from 'lucide-react';
-import { Sheet, BigButton, Field, Chips, inputCls, naira } from './shared';
+import { Sheet, BigButton, Field, Chips, inputCls, naira, fmtDay } from './shared';
 import RoomTypeSheet from './RoomTypeSheet';
 import RoomsNow from './RoomsNow';
 
@@ -108,15 +108,16 @@ export default function RoomGroups() {
         await sendRemove({});
     };
     // rooms with guests: pick where each one's guests go, then remove
-    const [moving, setMoving] = useState<{ roomId: string; code: string; guests: string[] }[] | null>(null);
+    type OpenGuest = { bookingId: string; code: string; guest: string; checkIn: string; checkOut: string; kind: 'staying' | 'never_came' | 'upcoming' };
+    const [moving, setMoving] = useState<OpenGuest[] | null>(null);
     const [moveTo, setMoveTo] = useState<Record<string, string>>({});
     const sendRemove = async (plan: Record<string, string>) => {
         setBusy(true); setError(null);
-        const res = await fetch('/api/crm/rooms', { method: 'DELETE', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ roomIds: [...sel], moveTo: plan }) });
+        const res = await fetch('/api/crm/rooms', { method: 'DELETE', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ roomIds: [...sel], plan }) });
         setBusy(false);
         const json = await res.json();
         if (!res.ok) {
-            if (json.busy) { setMoving(json.busy); setMoveTo({}); }
+            if (json.guests) { setMoving(json.guests); setMoveTo({}); }
             setError(json.error || 'Could not remove'); return;
         }
         setMoving(null); setSel(new Set()); load();
@@ -180,20 +181,21 @@ export default function RoomGroups() {
             {error && <p className="text-[13px] text-red-600 bg-red-50 rounded-xl px-3 py-2 mb-3">{error}</p>}
             {moving && selProp && (
                 <div className="rounded-2xl border border-amber-200 bg-amber-50 p-4 mb-3 space-y-3">
-                    <p className="text-[13px] font-semibold text-amber-900">Move these guests to another room of {selProp.name}, then the room is removed:</p>
+                    <p className="text-[13px] font-semibold text-amber-900">These bookings are still open on the room. Say what happens to each, then the room is removed:</p>
                     {moving.map(m => (
-                        <div key={m.roomId} className="space-y-1">
-                            <p className="text-[13px] text-amber-900"><b>{m.code}</b>: {m.guests.join(', ') || 'whole-flat booking'}</p>
-                            <select className="h-11 w-full rounded-xl border border-gray-200 bg-white px-3 text-[15px]" value={moveTo[m.roomId] || ''}
-                                onChange={e => setMoveTo({ ...moveTo, [m.roomId]: e.target.value })}>
-                                <option value="">Move them to…</option>
-                                {selProp.units.filter(u => !sel.has(u.id)).map(u => <option key={u.id} value={u.id}>{u.code}</option>)}
+                        <div key={m.bookingId} className="space-y-1">
+                            <p className="text-[13px] text-amber-900"><b>{m.guest}</b> · {m.code} · {m.kind === 'staying' ? `staying now, until ${fmtDay(m.checkOut)}` : m.kind === 'never_came' ? `was due ${fmtDay(m.checkIn)}, never checked in` : `booked ${fmtDay(m.checkIn)} → ${fmtDay(m.checkOut)}`}</p>
+                            <select className="h-11 w-full rounded-xl border border-gray-200 bg-white px-3 text-[15px]" value={moveTo[m.bookingId] || ''}
+                                onChange={e => setMoveTo({ ...moveTo, [m.bookingId]: e.target.value })}>
+                                <option value="">Choose…</option>
+                                {m.kind === 'never_came' && <option value="close">Didn&apos;t come · close the booking</option>}
+                                {selProp.units.filter(u => !sel.has(u.id)).map(u => <option key={u.id} value={u.id}>Move {m.kind === 'staying' ? 'from tonight ' : ''}to {u.code}</option>)}
                             </select>
                         </div>
                     ))}
                     <div className="flex gap-2">
-                        <button type="button" disabled={busy || moving.some(m => !moveTo[m.roomId])} onClick={() => sendRemove(moveTo)}
-                            className="flex-1 h-11 rounded-xl bg-gray-900 text-white font-semibold text-[14px] disabled:opacity-40">Move guests and remove</button>
+                        <button type="button" disabled={busy || moving.some(m => !moveTo[m.bookingId])} onClick={() => sendRemove(moveTo)}
+                            className="flex-1 h-11 rounded-xl bg-gray-900 text-white font-semibold text-[14px] disabled:opacity-40">Save and remove the room</button>
                         <button type="button" onClick={() => { setMoving(null); setError(null); }} className="h-11 px-4 rounded-xl border border-gray-300 text-[14px] font-semibold">Cancel</button>
                     </div>
                 </div>

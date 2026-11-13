@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { requireCrm } from '@/lib/auth/require-crm';
 import { audit, logPrice, updateBooking } from '@/lib/booking/crm-ops';
+import { claimDates, stayDates, overstayRooms, roomsOfBooking } from '@/lib/booking/hold';
 import { pushToAdmins } from '@/lib/push';
 import { operatedInventory } from '@/lib/booking/occupancy';
 
@@ -107,27 +108,41 @@ export async function DELETE(request: NextRequest) {
 
     const today = new Date(Date.now() + 60 * 60 * 1000).toISOString().slice(0, 10);   // Lagos
     const { data: rooms } = await supabase.from('rooms').select('id, unit_code, name, room_type_id').in('id', ids.data);
-    const { data: live } = await supabase.from('bookings').select('id, room_id, guest_name, check_in, check_out, property_id')
+    const { data: live } = await supabase.from('bookings').select('id, room_id, guest_name, check_in, check_out, property_id, status')
         .in('room_id', ids.data).in('status', ['pending', 'confirmed', 'paid', 'checked_in']).gte('check_out', today);
     // rooms locked inside a whole-flat booking count too
-    const { data: cells } = await supabase.from('availability').select('room_id').in('room_id', ids.data).gte('date', today).not('booking_id', 'is', null);
-    const busy = new Set([...(live || []).map(b => b.room_id), ...(cells || []).map(c => c.room_id)]);
-    if (busy.size) {
-        const moveTo = z.record(z.string().uuid(), z.string().uuid()).safeParse(body.moveTo || {});
-        const label = (id: string) => { const r = (rooms || []).find(x => x.id === id); return r?.unit_code || r?.name || 'room'; };
-        const busyList = [...busy].map(id => ({ roomId: id, code: label(id), guests: (live || []).filter(b => b.room_id === id).map(b => `${b.guest_name} (${b.check_in} → ${b.check_out})`) }));
-        const plan = moveTo.success ? moveTo.data : {};
-        if (busyList.some(x => !plan[x.roomId])) {
-            return NextResponse.json({ error: `These rooms have guests staying or booked: ${busyList.map(x => x.code).join(', ')}. Pick a room to move them to.`, busy: busyList }, { status: 409 });
+    const { data: cells } = await supabase.from('availability').select('room_id, booking_id').in('room_id', ids.data).gte('date', today).not('booking_id', 'is', null);
+    const label = (id: string) => { const r = (rooms || []).find(x => x.id === id); return r?.unit_code || r?.name || 'room'; };
+    const flatOnly = [...new Set((cells || []).filter(c => !(live || []).some(b => b.id === c.booking_id)).map(c => c.room_id))];
+    if (flatOnly.length) return NextResponse.json({ error: `${flatOnly.map(label).join(', ')} is part of a whole-flat booking. Finish or change that booking first.` }, { status: 409 });
+
+    if (live?.length) {
+        // each booking still open on these rooms needs a decision: move the guest (from tonight on, the
+        // nights already slept stay where they were), or, for a guest who never arrived, close it
+        const guests = live.map(b => ({
+            bookingId: b.id, roomId: b.room_id, code: label(b.room_id), guest: b.guest_name, checkIn: b.check_in, checkOut: b.check_out,
+            kind: b.status === 'checked_in' ? 'staying' : b.check_in < today ? 'never_came' : 'upcoming',
+        }));
+        const parsed = z.record(z.string().uuid(), z.union([z.string().uuid(), z.literal('close')])).safeParse(body.plan || {});
+        const plan = parsed.success ? parsed.data : {};
+        if (guests.some(g => !plan[g.bookingId])) {
+            return NextResponse.json({ error: `Some bookings are still open on ${[...new Set(guests.map(g => g.code))].join(', ')}. Say what happens to each one.`, guests }, { status: 409 });
         }
-        // a room locked only as part of a whole-flat booking cannot be moved on its own
-        const flatOnly = busyList.filter(x => x.guests.length === 0);
-        if (flatOnly.length) return NextResponse.json({ error: `${flatOnly.map(x => x.code).join(', ')} is part of a whole-flat booking. Finish or change that booking first.` }, { status: 409 });
-        for (const b of live || []) {
-            const target = plan[b.room_id];
-            if (ids.data.includes(target)) return NextResponse.json({ error: 'Move the guests to a room you are keeping' }, { status: 400 });
-            const r = await updateBooking(supabase, b.id, { roomId: target }, auth.user!.id, auth.role);
-            if (!r.ok) return NextResponse.json({ error: `${b.guest_name} could not be moved to ${(await supabase.from('rooms').select('unit_code, name').eq('id', target).single()).data?.unit_code || 'that room'}: ${r.error}` }, { status: 409 });
+        for (const g of guests) {
+            const b = live.find(x => x.id === g.bookingId)!;
+            const act = plan[g.bookingId];
+            if (act === 'close') {
+                if (g.kind !== 'never_came') return NextResponse.json({ error: `${g.guest} is not a guest who never arrived: move them instead.` }, { status: 400 });
+                const r = await updateBooking(supabase, b.id, { status: b.status === 'pending' ? 'cancelled' : 'no_show' }, auth.user!.id, auth.role);
+                if (!r.ok) return NextResponse.json({ error: `${g.guest}: ${r.error}` }, { status: 409 });
+                continue;
+            }
+            if (ids.data.includes(act)) return NextResponse.json({ error: 'Move the guests to a room you are keeping' }, { status: 400 });
+            const r = b.check_in < today ? await moveRestOfStay(supabase, b, act, today, auth.user!.id) : await updateBooking(supabase, b.id, { roomId: act }, auth.user!.id, auth.role);
+            if (!r.ok) {
+                const { data: t } = await supabase.from('rooms').select('unit_code, name').eq('id', act).single();
+                return NextResponse.json({ error: `${g.guest} could not be moved to ${t?.unit_code || t?.name || 'that room'}: ${r.error}` }, { status: 409 });
+            }
         }
     }
 
@@ -147,4 +162,27 @@ export async function DELETE(request: NextRequest) {
     await audit(supabase, auth.user!.id, null, 'rooms_removed', { rooms: removed.join(', ') });
     await pushToAdmins(supabase, 'Rooms removed from use', removed.join(', '), auth.user!.id);
     return NextResponse.json({ success: true, removed });
+}
+
+// A stay already under way moves from tonight: the new room takes the nights still to come, the nights
+// already slept stay on the old room (history and the daily log stay true).
+async function moveRestOfStay(supabase: any, b: { id: string; room_id: string; property_id: string; guest_name: string; check_in: string; check_out: string },
+    target: string, today: string, actor: string): Promise<{ ok: true } | { ok: false; error: string }> {
+    const { data: room } = await supabase.from('rooms').select('property_id, is_active, room_type_id').eq('id', target).single();
+    if (!room || room.property_id !== b.property_id || room.is_active === false) return { ok: false, error: 'that room is not in this property' };
+    if ((await roomsOfBooking(supabase, b)).length > 1) return { ok: false, error: 'it is a whole-flat booking' };
+    if ((await overstayRooms(supabase, [target])).has(target)) return { ok: false, error: 'a guest is still checked in there past their check-out' };
+    const nights = stayDates(today, b.check_out);
+    if (nights.length) {
+        const conflicts = await claimDates(supabase, [target], nights, 'booked', b.id);
+        if (conflicts.length) {
+            await supabase.from('availability').delete().eq('booking_id', b.id).eq('room_id', target);
+            return { ok: false, error: `not free on ${conflicts[0].date}` };
+        }
+        await supabase.from('availability').delete().eq('booking_id', b.id).eq('room_id', b.room_id).gte('date', today);
+    }
+    await supabase.from('bookings').update({ room_id: target, room_type_id: room.room_type_id ?? null }).eq('id', b.id);
+    await supabase.from('booking_rooms').update({ room_id: target }).eq('booking_id', b.id).eq('room_id', b.room_id);
+    await audit(supabase, actor, b.id, 'stay_changed', { from: `${b.check_in} → ${b.check_out}`, to: `${b.check_in} → ${b.check_out}`, roomChanged: true, fromTonight: true });
+    return { ok: true };
 }
