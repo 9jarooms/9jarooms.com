@@ -147,7 +147,7 @@ export async function GET(request: NextRequest) {
                 .filter(u => targetIds.includes(u.id))
                 .map(u => ({
                     id: u.id,
-                    name: u.user_metadata?.name || u.email?.split('@')[0] || 'Unknown',
+                    name: u.app_metadata?.name || u.email?.split('@')[0] || 'Unknown',
                     email: u.email,
                     phone: u.user_metadata?.phone || u.phone || null,
                     created_at: u.created_at
@@ -168,70 +168,86 @@ export async function GET(request: NextRequest) {
     }
 }
 
-// Update user details (profile fields + paystack for owners)
+// Update an owner's details, payout account or password. Only owners: staff logins are handled in
+// Settings, so this can never quietly move another admin's login to a new address.
 export async function PATCH(request: NextRequest) {
     try {
         const { adminClient, user: actor, error: reqError, status } = await requireAdmin();
         if (reqError || !adminClient) return NextResponse.json({ error: reqError }, { status });
         const supabase = adminClient;
-        const body = await request.json();
-        const { id, owner_id, role, name, phone, email, paystack_subaccount_code } = body;
+        const { id, owner_id, name, phone, email, password, paystack_subaccount_code } = await request.json();
 
-        const targetId = id || owner_id;
-        if (!targetId) {
-            return NextResponse.json({ error: 'Missing user ID' }, { status: 400 });
+        const { data: owner } = await supabase.from('owners').select('id, name, user_id, paystack_subaccount_code').eq('id', id || owner_id || '').maybeSingle();
+        if (!owner) return NextResponse.json({ error: 'Owner not found' }, { status: 404 });
+
+        if (password !== undefined) {
+            if (typeof password !== 'string' || password.length < 12 || password.length > 72) return NextResponse.json({ error: 'Password must be at least 12 characters' }, { status: 400 });
+            if (!owner.user_id) return NextResponse.json({ error: 'This owner has no login' }, { status: 400 });
+            await pushToAdmins(supabase, 'Password reset by an admin', `Owner ${owner.name}`, actor?.id);
+            const { error } = await supabase.auth.admin.updateUserById(owner.user_id, { password });
+            if (error) return NextResponse.json({ error: error.message }, { status: 400 });
+            const { error: revokeErr } = await supabase.rpc('revoke_user_sessions', { target: owner.user_id });
+            if (revokeErr) console.error('[owners] could not end sessions:', revokeErr.message);
+            await audit(supabase, actor?.id, null, 'owner_password_reset', { name: owner.name });
+            return NextResponse.json({ success: true });
         }
 
-        // Update paystack subaccount code for owners
-        if (paystack_subaccount_code !== undefined && (role === 'owner' || owner_id)) {
-            const { error } = await supabase
-                .from('owners')
-                .update({ paystack_subaccount_code })
-                .eq('id', targetId);
+        const updates: Record<string, unknown> = {};
+        if (name) updates.name = name;
+        if (phone) updates.phone = phone;
+        if (email) updates.email = email;
+        const payoutChanged = paystack_subaccount_code !== undefined && (paystack_subaccount_code || null) !== (owner.paystack_subaccount_code || null);
+        if (payoutChanged) updates.paystack_subaccount_code = paystack_subaccount_code || null;
+        if (Object.keys(updates).length) {
+            const { error } = await supabase.from('owners').update(updates).eq('id', owner.id);
             if (error) return NextResponse.json({ error: error.message }, { status: 500 });
-            // where an owner's money is paid out: never changed silently
-            await pushToAdmins(supabase, "Owner's payout account changed", String(name || targetId), actor?.id);
+        }
+        // where an owner's money is paid out, and where their login's resets go: never changed silently
+        if (payoutChanged) await pushToAdmins(supabase, "Owner's payout account changed", String(name || owner.name), actor?.id);
+
+        if (owner.user_id && (name || phone || email)) {
+            const payload: Record<string, unknown> = {};
+            if (name) payload.app_metadata = { name };
+            if (name || phone) payload.user_metadata = { ...(name ? { name } : {}), ...(phone ? { phone } : {}) };
+            if (email) payload.email = email;
+            const { error } = await supabase.auth.admin.updateUserById(owner.user_id, payload);
+            if (error) console.error('Owner login update error:', error.message);
+            if (email) await pushToAdmins(supabase, "Owner's login email changed", `${owner.name}: ${email}`, actor?.id);
         }
 
-        // Update profile fields in the role-specific table
-        if (name || phone || email) {
-            const profileUpdates: Record<string, any> = {};
-            if (name) profileUpdates.name = name;
-            if (phone) profileUpdates.phone = phone;
-            if (email) profileUpdates.email = email;
-
-            if (role === 'caretaker') {
-                const { error } = await supabase
-                    .from('caretakers')
-                    .update(profileUpdates)
-                    .eq('id', targetId);
-                if (error) return NextResponse.json({ error: error.message }, { status: 500 });
-            } else if (role === 'owner') {
-                const { error } = await supabase
-                    .from('owners')
-                    .update(profileUpdates)
-                    .eq('id', targetId);
-                if (error) return NextResponse.json({ error: error.message }, { status: 500 });
-            }
-
-            // Also update auth user metadata
-            const metaUpdates: Record<string, any> = {};
-            if (name) metaUpdates.name = name;
-            if (phone) metaUpdates.phone = phone;
-            const updatePayload: any = { user_metadata: metaUpdates };
-            if (email) updatePayload.email = email;
-
-            const { error: authUpdateError } = await supabase.auth.admin.updateUserById(targetId, updatePayload);
-            if (authUpdateError) {
-                console.error('Auth metadata update error:', authUpdateError);
-                // Non-critical — profile table was already updated
-            }
-        }
-
-        await audit(supabase, actor?.id, null, 'owner_changed', { name: name || null, payout: paystack_subaccount_code !== undefined });
+        await audit(supabase, actor?.id, null, 'owner_changed', { name: name || owner.name, payout: payoutChanged, email: email || null });
         return NextResponse.json({ success: true });
     } catch (error) {
         console.error('User update error:', error);
-        return NextResponse.json({ error: 'Failed to update user' }, { status: 500 });
+        return NextResponse.json({ error: 'Failed to update owner' }, { status: 500 });
+    }
+}
+
+// End an owner's access: role gone, login blocked, signed out everywhere. Their properties and history stay.
+export async function DELETE(request: NextRequest) {
+    try {
+        const { adminClient, user: actor, error: reqError, status } = await requireAdmin();
+        if (reqError || !adminClient) return NextResponse.json({ error: reqError }, { status });
+        const supabase = adminClient;
+        const id = new URL(request.url).searchParams.get('id') || '';
+        const { data: owner } = await supabase.from('owners').select('id, name, user_id').eq('id', id).maybeSingle();
+        if (!owner) return NextResponse.json({ error: 'Owner not found' }, { status: 404 });
+        if (!owner.user_id) return NextResponse.json({ error: 'This owner has no login' }, { status: 400 });
+
+        await supabase.from('user_roles').delete().eq('user_id', owner.user_id).eq('role', 'owner');
+        const { count } = await supabase.from('user_roles').select('user_id', { count: 'exact', head: true }).eq('user_id', owner.user_id);
+        if (!count) {
+            await supabase.auth.admin.updateUserById(owner.user_id, { ban_duration: '876000h' });
+            const { error: revokeErr } = await supabase.rpc('revoke_user_sessions', { target: owner.user_id });
+            if (revokeErr) console.error('[owners] could not end sessions:', revokeErr.message);
+        }
+        const { error } = await supabase.from('owners').update({ user_id: null }).eq('id', owner.id);
+        if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+        await audit(supabase, actor?.id, null, 'owner_removed', { name: owner.name });
+        await pushToAdmins(supabase, 'Owner login removed', owner.name, actor?.id);
+        return NextResponse.json({ success: true });
+    } catch (error) {
+        console.error('Owner removal error:', error);
+        return NextResponse.json({ error: 'Failed to remove owner' }, { status: 500 });
     }
 }

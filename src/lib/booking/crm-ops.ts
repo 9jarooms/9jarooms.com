@@ -59,10 +59,12 @@ const nairaText = (x: unknown) => `₦${Math.round(Number(x || 0)).toLocaleStrin
 
 // A nightly price set or changed, on any screen: it leaves a trail and the owner is told.
 // from = null means the price is new (a new room, group or property).
-export async function logPrice(supabase: Db, actor: string | null | undefined, what: string, from: number | null, to: number) {
-    if (from != null && Number(from) === Number(to)) return;
+export async function logPrice(supabase: Db, actor: string | null | undefined, what: string, from: number | null, to: number, opts: { quiet?: boolean } = {}) {
+    if (from != null && Number(from) === Number(to)) return false;
     await audit(supabase, actor, null, 'price_changed', { what, from: from ?? 0, to });
+    if (opts.quiet) return true;
     await pushToAdmins(supabase, from == null ? 'New price set' : 'Price changed', `${what}: ${from == null ? '' : `${nairaText(from)} → `}${nairaText(to)} a night`, actor);
+    return true;
 }
 
 // ------------------------------------------------------------------
@@ -118,7 +120,7 @@ export async function listBookings(supabase: Db, p: ListBookingsParams): Promise
 // ------------------------------------------------------------------
 // Detail
 // ------------------------------------------------------------------
-export async function getBookingDetail(supabase: Db, id: string): Promise<OpsResult<{ booking: any; payments: any[]; paid: number; units: any[]; history: any[] }>> {
+export async function getBookingDetail(supabase: Db, id: string): Promise<OpsResult<{ booking: any; payments: any[]; paid: number; units: any[]; history: any[]; viewingWith: string | null }>> {
     const { data: booking, error } = await supabase
         .from('bookings')
         .select('*, room:rooms(id, name, unit_code, room_type_id), property:properties(id, name)')
@@ -153,7 +155,12 @@ export async function getBookingDetail(supabase: Db, id: string): Promise<OpsRes
         names.set(actor, u?.user ? displayName(u.user) : 'someone');
     }
     const history = (log || []).map(l => ({ at: l.at, who: l.actor ? names.get(l.actor) || 'someone' : 'system', action: l.action, detail: l.detail }));
-    return ok({ booking, payments: payments || [], paid, units: units || [], history });
+    let viewingWith: string | null = null;
+    if (booking.viewing_with) {
+        const { data: v } = await supabase.auth.admin.getUserById(booking.viewing_with);
+        viewingWith = v?.user ? displayName(v.user) : 'a caretaker';
+    }
+    return ok({ booking, payments: payments || [], paid, units: units || [], history, viewingWith });
 }
 
 // ------------------------------------------------------------------
@@ -308,10 +315,13 @@ export async function updateBooking(supabase: Db, id: string, body: BookingUpdat
         await audit(supabase, actorId, id, 'total_changed', { from: Number(booking.total_amount), to: update.total_amount });
         const before = Number(booking.total_amount), after = Number(update.total_amount);
         const oldRate = before / (Number(booking.nights) || 1), newRate = after / (Number(update.nights ?? booking.nights) || 1);
-        // judged per night, so adding one naira to a long extension does not slip past
+        // judged per night against the listed rate when it was booked, so neither one naira on a long
+        // extension nor a total raised in small steps slips past
+        const base = Number(booking.standard_rate ?? 0) || oldRate;
         if (after < before) await pushToAdmins(supabase, 'Price lowered', `${booking.guest_name}: ${nairaText(before)} → ${nairaText(after)}`, actorId);
-        else if (oldRate > 0 && newRate < oldRate * 0.7) await pushToAdmins(supabase, 'Much lower nightly price', `${booking.guest_name}: ${nairaText(oldRate)} → ${nairaText(newRate)} a night`, actorId);
-        else if (oldRate > 0 && newRate > oldRate * 1.5) await pushToAdmins(supabase, 'Unusual price on a booking', `${booking.guest_name}: ${nairaText(before)} → ${nairaText(after)}`, actorId);
+        else if (base <= 0) await pushToAdmins(supabase, 'Price set on a free stay', `${booking.guest_name}: ${nairaText(after)}`, actorId);
+        else if (newRate < base * 0.7) await pushToAdmins(supabase, 'Much lower nightly price', `${booking.guest_name}: ${nairaText(newRate)} a night, listed ${nairaText(base)}`, actorId);
+        else if (newRate > base * 1.5) await pushToAdmins(supabase, 'Unusual price on a booking', `${booking.guest_name}: ${nairaText(newRate)} a night, listed ${nairaText(base)}`, actorId);
     }
     if (sourceChanged) await audit(supabase, actorId, id, 'source_changed', { from: booking.booking_source || 'website', to: body.bookingSource });
     if (update.status && !['cancelled', 'no_show'].includes(String(update.status))) {

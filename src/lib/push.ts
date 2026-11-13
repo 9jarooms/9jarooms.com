@@ -68,6 +68,16 @@ export async function pushPayment(supabase: Db, bookingId: string, amount: numbe
     });
 }
 
+// A notification to one person (e.g. the caretaker a viewing was handed to)
+export async function pushToUser(supabase: Db, userId: string, msg: { title: string; body: string; url?: string; tag?: string }) {
+    try {
+        if (!setup()) return;
+        const { data: subs } = await supabase.from('push_subscriptions').select('id, endpoint, p256dh, auth').eq('user_id', userId);
+        const payload = JSON.stringify({ title: msg.title, body: msg.body, url: msg.url || '/dashboard', tag: msg.tag });
+        await Promise.all((subs || []).map(s => webpush.sendNotification({ endpoint: s.endpoint, keys: { p256dh: s.p256dh, auth: s.auth } }, payload, { TTL: 3600, urgency: 'high' }).catch(() => null)));
+    } catch (e: any) { console.error('[push]', e?.message); }
+}
+
 // A notification to admins only: the things the owner should know about straight away
 export async function pushToAdmins(supabase: Db, title: string, body: string, exceptUserId?: string | null) {
     try {

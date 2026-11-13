@@ -109,7 +109,9 @@ export default function OpsApp({ initialTab = 'today', bottomBar = false }: { in
         const byOut = (a: OpsBooking, b: OpsBooking) => a.check_out.localeCompare(b.check_out);
         return {
             // rooms held right now while someone pays: staff locks and website checkouts
-            locks: bs.filter(b => b.status === 'pending').sort((a, b) => (a.expires_at || '').localeCompare(b.expires_at || '')),
+            locks: bs.filter(b => b.status === 'pending' && !(b.viewing_with && b.viewing_with === data?.me)).sort((a, b) => (a.expires_at || '').localeCompare(b.expires_at || '')),
+            // rooms a rep held for a guest who wants to see them first, handed to this caretaker
+            viewings: bs.filter(b => b.status === 'pending' && !!b.viewing_with && b.viewing_with === data?.me).sort((a, b) => (a.expires_at || '').localeCompare(b.expires_at || '')),
             // due to arrive (today, or earlier and still not checked in)
             arrivals: bs.filter(b => expected(b) && b.check_in <= today && b.check_out > today).sort(byIn),
             // leaving today, or should already have left
@@ -260,6 +262,14 @@ export default function OpsApp({ initialTab = 'today', bottomBar = false }: { in
                             </button>
                         ))}
                     </div>
+
+                    {lists.viewings.length > 0 && (
+                        <Section title="Viewings for you · show the room, then record the payment" count={lists.viewings.length} empty="">
+                            {lists.viewings.map(b => (
+                                <BookingCard key={b.id} b={b} today={today} unit={unitNameOf(b)} onOpen={() => setOpenBooking(b.id)} />
+                            ))}
+                        </Section>
+                    )}
 
                     {lists.locks.length > 0 && (
                         <Section title="Locked right now · waiting for payment" count={lists.locks.length} empty="">

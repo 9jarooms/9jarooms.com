@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { UserPlus, Trash2, KeyRound, Landmark } from 'lucide-react';
+import SiteContent from './SiteContent';
 
 const ROLE_LABEL: Record<string, string> = { admin: 'Admin', customer_rep: 'Customer rep', caretaker: 'Caretaker' };
 
@@ -145,6 +146,8 @@ export default function SettingsClient() {
                     )}
                 </div>
             </div>
+
+            {myRole === 'admin' && <SiteContent />}
 
             <div className="bg-white rounded-2xl border border-stone-200/80 shadow-[0_1px_3px_rgba(0,0,0,0.05)] mb-5">
                 <h2 className="px-5 py-3.5 text-sm font-bold text-stone-700 border-b border-stone-200">More tools</h2>

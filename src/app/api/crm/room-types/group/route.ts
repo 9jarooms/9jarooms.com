@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { requireCrm } from '@/lib/auth/require-crm';
 import { audit, logPrice } from '@/lib/booking/crm-ops';
+import { pushToAdmins } from '@/lib/push';
 import { z } from 'zod';
 
 // Group units into one room type ("group"): the units share one name, one price and one set of photos,
@@ -56,7 +57,9 @@ export async function POST(request: NextRequest) {
     // moving a room into a group changes what it sells for: same trail as any price change
     const label = (u: { unit_code: string | null; name: string }) => u.unit_code || u.name;
     await audit(supabase, auth.user!.id, null, 'rooms_grouped', { rooms: units.map(label).join(', '), group: groupName });
-    for (const u of units) await logPrice(supabase, auth.user!.id, label(u), Number(u.price_per_night), price);
+    let repriced = 0;
+    for (const u of units) if (await logPrice(supabase, auth.user!.id, label(u), Number(u.price_per_night), price, { quiet: true })) repriced++;
+    if (repriced) await pushToAdmins(supabase, 'Price changed', `${repriced} room${repriced === 1 ? '' : 's'} moved into ${groupName}: now ₦${Math.round(price).toLocaleString('en-NG')} a night`, auth.user!.id);
 
     // tidy groups that were emptied by this move
     const old = [...new Set(units.map(u => u.room_type_id).filter((x): x is string => !!x && x !== typeId))];

@@ -76,23 +76,29 @@ export default function LoginPage() {
     useEffect(() => {
         let mounted = true;
         const supabase = createClient();
+        const { data: recovery } = supabase.auth.onAuthStateChange(event => {
+            if (event === 'PASSWORD_RECOVERY') window.location.replace('/reset-password');
+        });
         
+        // arrived from an email link: give a password reset the moment it needs to go to its form first
+        const fromEmail = /type=recovery/.test(window.location.hash) || new URLSearchParams(window.location.search).has('code');
+        const goOn = (token: string) => {
+            if (fromEmail) setTimeout(() => { if (mounted) redirectBasedOnRole(token); }, 1000);
+            else redirectBasedOnRole(token);
+        };
+
         const checkInitialSession = async () => {
             const { data: { session } } = await supabase.auth.getSession();
-            if (session && mounted) {
-                redirectBasedOnRole(session.access_token);
-            }
+            if (session && mounted) goOn(session.access_token);
         };
         checkInitialSession();
 
         const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
-            if (event === 'SIGNED_IN' && session && mounted) {
-                redirectBasedOnRole(session.access_token);
-            }
+            if (event === 'SIGNED_IN' && session && mounted) goOn(session.access_token);
         });
 
         return () => {
-            mounted = false;
+            mounted = false; recovery.subscription.unsubscribe();
             subscription.unsubscribe();
         };
     }, []);

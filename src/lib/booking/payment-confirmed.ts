@@ -80,7 +80,9 @@ export async function confirmPaidBooking(supabase: Db, input: {
     // Judged against the link, not today's total: if staff raised the total while the guest was on
     // Paystack, the guest still has the room and simply owes the difference.
     const asked = Number(booking.link_amount ?? booking.total_amount);
-    const lateBy = booking.expires_at ? Date.now() - new Date(booking.expires_at).getTime() : 0;
+    // when the guest actually paid (a webhook can be retried a day later through no fault of theirs)
+    const paidAtMs = Date.parse(String((input.raw as any)?.paid_at || '')) || Date.now();
+    const lateBy = booking.expires_at ? paidAtMs - new Date(booking.expires_at).getTime() : 0;
     const refused = !done && (
         (!!input.currency && input.currency !== 'NGN') ||
         (!booking.created_by && ['pending', 'expired'].includes(booking.status) && amount + 1 < asked) ||

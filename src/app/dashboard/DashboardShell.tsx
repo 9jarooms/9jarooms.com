@@ -107,9 +107,9 @@ export default function DashboardShell({ user, role = 'caretaker', caretakerName
             {/* Desktop sidebar */}
             <aside className="hidden lg:flex fixed top-0 left-0 bottom-0 w-64 bg-white border-r border-black/[0.06] flex-col z-40">
                 <div className="p-6 border-b border-gray-100">
-                    <Link href="/" className="block">
+                    <a href="/" className="block">
                         <img src="/logo-transparent.png" alt="9jaRooms" className="h-8 w-auto object-contain" />
-                    </Link>
+                    </a>
                     <div className="mt-3 text-[10px] font-semibold uppercase tracking-widest text-gray-400">
                         {ROLE_NAME[role] || 'Caretaker'} · phone app
                     </div>

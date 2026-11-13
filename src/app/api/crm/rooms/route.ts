@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { requireCrm } from '@/lib/auth/require-crm';
-import { audit, logPrice } from '@/lib/booking/crm-ops';
+import { audit, logPrice, updateBooking } from '@/lib/booking/crm-ops';
 import { pushToAdmins } from '@/lib/push';
 import { operatedInventory } from '@/lib/booking/occupancy';
 
@@ -93,7 +93,9 @@ export async function POST(request: NextRequest) {
 
 // ------------------------------------------------------------------
 // Remove rooms: switched off (kept for history: past bookings, payments, the daily log), never erased.
-// Refused for any room with a current or upcoming booking. Groups left empty are tidied away.
+// A room with a current or upcoming booking needs somewhere for those guests: moveTo names, for each
+// such room, another room of the same property; its guests are moved there first (each move is
+// checked and logged like any other), then the room is removed. Groups left empty are tidied away.
 // ------------------------------------------------------------------
 export async function DELETE(request: NextRequest) {
     const auth = await requireCrm();
@@ -105,14 +107,28 @@ export async function DELETE(request: NextRequest) {
 
     const today = new Date(Date.now() + 60 * 60 * 1000).toISOString().slice(0, 10);   // Lagos
     const { data: rooms } = await supabase.from('rooms').select('id, unit_code, name, room_type_id').in('id', ids.data);
-    const { data: live } = await supabase.from('bookings').select('room_id, guest_name, check_out')
+    const { data: live } = await supabase.from('bookings').select('id, room_id, guest_name, check_in, check_out, property_id')
         .in('room_id', ids.data).in('status', ['pending', 'confirmed', 'paid', 'checked_in']).gte('check_out', today);
     // rooms locked inside a whole-flat booking count too
     const { data: cells } = await supabase.from('availability').select('room_id').in('room_id', ids.data).gte('date', today).not('booking_id', 'is', null);
     const busy = new Set([...(live || []).map(b => b.room_id), ...(cells || []).map(c => c.room_id)]);
     if (busy.size) {
-        const names = (rooms || []).filter(r => busy.has(r.id)).map(r => r.unit_code || r.name);
-        return NextResponse.json({ error: `These rooms have current or upcoming bookings, so they can't be removed yet: ${names.join(', ')}. Move or finish those bookings first.` }, { status: 409 });
+        const moveTo = z.record(z.string().uuid(), z.string().uuid()).safeParse(body.moveTo || {});
+        const label = (id: string) => { const r = (rooms || []).find(x => x.id === id); return r?.unit_code || r?.name || 'room'; };
+        const busyList = [...busy].map(id => ({ roomId: id, code: label(id), guests: (live || []).filter(b => b.room_id === id).map(b => `${b.guest_name} (${b.check_in} → ${b.check_out})`) }));
+        const plan = moveTo.success ? moveTo.data : {};
+        if (busyList.some(x => !plan[x.roomId])) {
+            return NextResponse.json({ error: `These rooms have guests staying or booked: ${busyList.map(x => x.code).join(', ')}. Pick a room to move them to.`, busy: busyList }, { status: 409 });
+        }
+        // a room locked only as part of a whole-flat booking cannot be moved on its own
+        const flatOnly = busyList.filter(x => x.guests.length === 0);
+        if (flatOnly.length) return NextResponse.json({ error: `${flatOnly.map(x => x.code).join(', ')} is part of a whole-flat booking. Finish or change that booking first.` }, { status: 409 });
+        for (const b of live || []) {
+            const target = plan[b.room_id];
+            if (ids.data.includes(target)) return NextResponse.json({ error: 'Move the guests to a room you are keeping' }, { status: 400 });
+            const r = await updateBooking(supabase, b.id, { roomId: target }, auth.user!.id, auth.role);
+            if (!r.ok) return NextResponse.json({ error: `${b.guest_name} could not be moved to ${(await supabase.from('rooms').select('unit_code, name').eq('id', target).single()).data?.unit_code || 'that room'}: ${r.error}` }, { status: 409 });
+        }
     }
 
     // switched off and detached from its group (the group's photos/price stay with the remaining rooms)

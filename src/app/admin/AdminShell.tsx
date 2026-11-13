@@ -52,9 +52,9 @@ export default function AdminShell({ children, userName }: { children: React.Rea
                 <div className="flex flex-col h-full">
                     {/* Brand */}
                     <div className="p-6 border-b border-gray-100">
-                        <Link href="/" className="block">
+                        <a href="/" className="block">
                             <img src="/WHITE.jpg" alt="9jaRooms" className="h-14 w-auto object-contain" />
-                        </Link>
+                        </a>
                         <div className="mt-2 text-xs font-semibold uppercase tracking-wider text-gray-400">
                             Admin Portal
                         </div>

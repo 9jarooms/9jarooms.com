@@ -116,8 +116,9 @@ export default function CommissionDesk() {
                                             <RotateCcw size={14} /> Undo last payment ({fmtDay(s.paidOut.paidAt.slice(0, 10))})
                                         </button>
                                     )}
+                                    {(s.carried || 0) > 0 && <span className="text-[12px] font-semibold text-amber-700 self-center">{naira(s.carried || 0)} overpaid earlier comes off this payout.</span>}
                                     {s.paidOut && s.paidOut.amount > s.payable && (
-                                        <span className="text-[12px] font-semibold text-red-600 self-center">Paid {naira(s.paidOut.amount - s.payable)} more than now earned (a booking was cancelled or changed). Take it off next month.</span>
+                                        <span className="text-[12px] font-semibold text-red-600 self-center">Paid {naira(s.paidOut.amount - s.payable)} more than now earned (a booking was cancelled or changed). It comes off the next payout automatically.</span>
                                     )}
                                 </div>
                                 {s.lines.length === 0 && <p className="px-5 py-5 text-sm text-stone-500">No bookings taken this month.</p>}
@@ -126,7 +127,7 @@ export default function CommissionDesk() {
                                         <LineRow key={l.bookingId} l={l}>
                                             {(l.money || []).length > 0 && (
                                                 <p className="mt-1 text-[12px] text-stone-500">
-                                                    {(l.money || []).map(m => `${naira(m.amount)} ${m.method || ''}${m.proof ? '' : ' (no reference or receipt)'}`).join(' + ')}
+                                                    {(l.money || []).map(m => `${naira(m.amount)} ${m.method || ''}${!m.proof ? ' (no reference or receipt)' : m.method === 'Paystack' ? '' : ' (reference given, check your bank)'}`).join(' + ')}
                                                 </p>
                                             )}
                                             <div className="mt-2 flex flex-wrap items-center gap-2">

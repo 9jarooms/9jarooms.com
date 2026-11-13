@@ -53,6 +53,14 @@ export default function NewBookingSheet({ data, preset, onClose, onCreated, onRe
     const payAttempt = useRef('');
     const [lockMethod, setLockMethod] = useState('Bank Transfer');
     const [lockMins, setLockMins] = useState('15');
+    // the guest wants to see it first: a caretaker shows it, the room is held up to 24 hours
+    const [forViewing, setForViewing] = useState(false);
+    const [viewer, setViewer] = useState('');
+    const [viewHours, setViewHours] = useState(24);
+    const [viewWhen, setViewWhen] = useState('');
+    const showers = (data.caretakers || []).filter(c => c.id !== data.me);
+    const canHandOver = data.role !== 'caretaker' && showers.length > 0;
+    const viewing = mode === 'hold' && forViewing && canHandOver;
     const [lockReceipt, setLockReceipt] = useState<{ path: string; name: string } | null>(null);
     const [copied, setCopied] = useState(false);
     const [guestName, setGuestName] = useState('');
@@ -158,7 +166,9 @@ export default function NewBookingSheet({ data, preset, onClose, onCreated, onRe
 
             if (guestName.trim().length < 2) throw new Error('Enter the guest name');
             const lockFor = Number(lockMins);
-            if (mode === 'hold' && (!Number.isInteger(lockFor) || lockFor < 5 || lockFor > 60)) throw new Error('Lock for between 5 and 60 minutes');
+            if (mode === 'hold' && !viewing && (!Number.isInteger(lockFor) || lockFor < 5 || lockFor > 60)) throw new Error('Lock for between 5 and 60 minutes');
+            if (viewing && !viewer) throw new Error('Pick who will show the room');
+            if (viewing && phone.replace(/\D/g, '').length < 10) throw new Error("Enter the guest's phone number, so whoever shows the room can call them");
             if (!unknownAttempt.current && mode === 'booking' && deposit > 0 && !payMethod) throw new Error('Pick how they paid');
                 const send = () => fetch('/api/bookings', {
                 method: 'POST', headers,
@@ -166,7 +176,8 @@ export default function NewBookingSheet({ data, preset, onClose, onCreated, onRe
                     roomId: unit.id, propertyId: unit.property_id || data.propertyId, mode: 'single',
                     guestName: guestName.trim(), guestPhone: phone.trim() || null,
                     checkIn, checkOut,
-                    isManualBooking: true, hold: mode === 'hold', lockMinutes: mode === 'hold' ? lockFor : null, bookingSource: source, notes: notes.trim() || null,
+                    isManualBooking: true, hold: mode === 'hold', lockMinutes: mode === 'hold' && !viewing ? lockFor : null,
+                    viewing: viewing ? { caretakerId: viewer, hours: viewHours, when: viewWhen.trim() || null } : null, bookingSource: source, notes: notes.trim() || null,
                     // price, deposit and booking are saved together, so none of them can be half-done. The
                     // price sent is the one on this screen, so the screen, the message and the booking agree.
                     totalAmount: price !== '' && Number(price) >= 0 ? Number(price) : autoTotal,
@@ -387,7 +398,26 @@ export default function NewBookingSheet({ data, preset, onClose, onCreated, onRe
 
             <StayPicker checkIn={checkIn} nights={nights} onCheckIn={setCheckIn} onNights={setNights} />
 
-            {mode === 'hold' && (
+            {mode === 'hold' && canHandOver && (
+                <Field label="Do they want to see the room first?">
+                    <Chips options={[{ value: 'no', label: 'No, paying now' }, { value: 'yes', label: 'Yes, someone shows it' }]}
+                        value={forViewing ? 'yes' : 'no'} onChange={v => setForViewing(v === 'yes')} />
+                </Field>
+            )}
+            {viewing && (
+                <>
+                    <Field label="Who shows the room?" hint="They see it on their Today screen and get a notification. If the guest pays, the commission is shared 50/50.">
+                        <Chips options={showers.map(c => ({ value: c.id, label: c.name }))} value={viewer} onChange={setViewer} />
+                    </Field>
+                    <Field label="Hold the room for" hint="24 hours at most. It frees itself when the time is up, or when the caretaker releases it.">
+                        <Chips options={[3, 6, 12, 24].map(h => ({ value: String(h), label: `${h} h` }))} value={String(viewHours)} onChange={v => setViewHours(Number(v))} />
+                    </Field>
+                    <Field label="When are they coming? — optional">
+                        <input className="h-11 w-full rounded-xl border border-gray-200 bg-white px-3 text-[16px]" placeholder="e.g. today 4pm" value={viewWhen} maxLength={60} onChange={e => setViewWhen(e.target.value)} />
+                    </Field>
+                </>
+            )}
+            {mode === 'hold' && !viewing && (
                 <Field label="Lock for how long?" hint="Up to 60 minutes. The room frees itself when the time is up.">
                     <div className="flex items-center gap-2">
                         {[15, 30, 60].map(m => (
@@ -459,7 +489,7 @@ export default function NewBookingSheet({ data, preset, onClose, onCreated, onRe
 
                     <BigButton onClick={submit} busy={busy} disabled={!unit || !unitFree || guestName.trim().length < 2}
                         icon={mode === 'hold' ? <Lock size={18} /> : undefined}>
-                        {mode === 'hold' ? `Lock unit for ${lockMins || '…'} minutes` : 'Create booking'}
+                        {viewing ? `Hold for viewing (${viewHours} h)` : mode === 'hold' ? `Lock unit for ${lockMins || '…'} minutes` : 'Create booking'}
                     </BigButton>
                 </>
             ) : (

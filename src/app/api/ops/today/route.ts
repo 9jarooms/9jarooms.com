@@ -1,3 +1,4 @@
+import { staffDirectory, displayName } from '@/lib/staff-names';
 import { NextRequest, NextResponse } from 'next/server';
 import { lagosToday } from '@/lib/booking/hold';
 import { requireOps } from '@/lib/auth/require-ops';
@@ -17,7 +18,7 @@ function shiftIso(iso: string, days: number) {
     return new Date(Date.UTC(y, m - 1, d + days)).toISOString().slice(0, 10);
 }
 
-const BOOKING_COLS = 'id, room_id, room_type_id, property_id, guest_name, guest_phone, guest_email, check_in, check_out, nights, status, total_amount, booking_source, notes, adults, children, expires_at, checked_in_at, checked_out_at';
+const BOOKING_COLS = 'id, room_id, room_type_id, property_id, guest_name, guest_phone, guest_email, check_in, check_out, nights, status, total_amount, booking_source, notes, adults, children, expires_at, checked_in_at, checked_out_at, created_by, viewing_with, viewing_when';
 
 export async function GET(request: NextRequest) {
     const auth = await requireOps();
@@ -140,7 +141,17 @@ export async function GET(request: NextRequest) {
         lapsed: (lapsedRaw || []).map(b => ({ ...b, paid: 0 })),
         refundsDue: await refundsDue(supabase, propertyIds),
         serverNow: Date.now(),
+        me: auth.user.id,
+        caretakers: await caretakers(supabase),
     });
+}
+
+// who a viewing can be handed to: anyone on the team who shows rooms (caretakers and reps)
+async function caretakers(supabase: any) {
+    const dir = await staffDirectory(supabase);
+    const ids = [...new Set(dir.roles.filter((r: any) => r.role === 'caretaker' || r.role === 'customer_rep').map((r: any) => r.user_id))] as string[];
+    return ids.map(id => dir.byId.get(id)).filter((u: any) => u && !(u.banned_until && new Date(u.banned_until).getTime() > Date.now()))
+        .map((u: any) => ({ id: u.id, name: displayName(u) })).sort((a, b) => a.name.localeCompare(b.name));
 }
 
 // Money to give back: any booking (cancelled ones included) where more was received than the stay costs.

@@ -9,11 +9,12 @@ export interface CommissionLine {
     checkIn: string; checkOut: string; nights: number; takenAt: string;
     total: number; paid: number; commission: number; state: 'awaiting_payment' | 'to_verify' | 'verified' | 'rejected';
     money?: { method: string | null; amount: number; by: string | null; proof: boolean }[];
+    shared?: boolean;
 }
 export interface CommissionSummary {
     userId: string; month: string; lines: CommissionLine[]; bookings: number;
     calculated: number; verified: number; pending: number; payable: number; special: boolean; nearSpecial: boolean;
-    paidOut: { amount: number; paidAt: string } | null; due: number;
+    paidOut: { amount: number; paidAt: string } | null; due: number; carried?: number;
 }
 
 export const START_MONTH = '2026-11';
@@ -109,7 +110,7 @@ export default function Earnings() {
             </div>
 
             <div className="text-[12px] text-gray-500 leading-relaxed px-1 space-y-1">
-                <p>How it works: you earn 1.5% of the whole stay on every booking you take in the app, once the guest has paid in full. Cancelled bookings do not count.</p>
+                <p>How it works: you earn 1.5% of the whole stay on every booking you take in the app, once the guest has paid in full. Cancelled bookings do not count. A viewing (the rep held the room, a caretaker showed it) is shared 50/50.</p>
                 <p>Management checks every booking at the end of the month. Only verified bookings are paid, on the last day of the month. Monthly cap ₦200,000; ₦500,000 or more in a month pays a special ₦300,000.</p>
             </div>
         </div>
@@ -133,6 +134,7 @@ export function LineRow({ l, children }: { l: CommissionLine; children?: React.R
                 <p className="text-sm font-semibold text-gray-900 truncate">{l.guest} <span className="font-normal text-gray-400">· {l.unit}{l.property ? `, ${l.property}` : ''}</span></p>
                 <p className="text-xs text-gray-500 mt-0.5">{fmtDay(l.checkIn)} → {fmtDay(l.checkOut)} · {l.nights} night{l.nights === 1 ? '' : 's'} · stay {naira(l.total)}{l.paid + 1 < l.total ? ` (paid ${naira(l.paid)})` : ''}</p>
                 <span className={`mt-1.5 inline-flex items-center gap-1 text-[10.5px] font-semibold px-2 py-0.5 rounded-full ${s.cls}`}><Icon size={11} /> {s.label}</span>
+                {l.shared && <span className="mt-1.5 ml-1.5 inline-flex text-[10.5px] font-semibold px-2 py-0.5 rounded-full bg-purple-50 text-purple-700">Viewing · shared 50/50</span>}
                 {children}
             </div>
             <p className={`shrink-0 text-sm font-bold tabular-nums ${l.state === 'rejected' ? 'text-gray-300 line-through' : 'text-gray-900'}`}>{naira(l.commission)}</p>

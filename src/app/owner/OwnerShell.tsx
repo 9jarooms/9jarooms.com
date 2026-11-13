@@ -41,9 +41,9 @@ export default function OwnerShell({ children, userName }: { children: React.Rea
             <aside className={`fixed lg:static inset-y-0 left-0 z-50 w-64 bg-white border-r border-gray-100 text-gray-900 transform transition-transform lg:translate-x-0 ${sidebarOpen ? 'translate-x-0' : '-translate-x-full'}`}>
                 <div className="flex flex-col h-full">
                     <div className="p-6 border-b border-gray-100">
-                        <Link href="/" className="block">
+                        <a href="/" className="block">
                             <img src="/WHITE.jpg" alt="9jaRooms" className="h-14 w-auto object-contain" />
-                        </Link>
+                        </a>
                         <div className="mt-2 text-xs font-semibold uppercase tracking-wider text-gray-400">
                             Owner Portal
                         </div>

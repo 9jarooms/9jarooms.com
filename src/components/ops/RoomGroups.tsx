@@ -105,11 +105,21 @@ export default function RoomGroups() {
         const codes = selProp.units.filter(u => sel.has(u.id)).map(u => u.code);
         if (!confirm(`Remove ${codes.length} room${codes.length === 1 ? '' : 's'} from ${selProp.name}?\n\n${codes.join(', ')}\n\nThey disappear from the app and the website. Past bookings and the daily log history are kept.`)) return;
         setBusy(true); setError(null);
-        const res = await fetch('/api/crm/rooms', { method: 'DELETE', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ roomIds: [...sel] }) });
+        await sendRemove({});
+    };
+    // rooms with guests: pick where each one's guests go, then remove
+    const [moving, setMoving] = useState<{ roomId: string; code: string; guests: string[] }[] | null>(null);
+    const [moveTo, setMoveTo] = useState<Record<string, string>>({});
+    const sendRemove = async (plan: Record<string, string>) => {
+        setBusy(true); setError(null);
+        const res = await fetch('/api/crm/rooms', { method: 'DELETE', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ roomIds: [...sel], moveTo: plan }) });
         setBusy(false);
         const json = await res.json();
-        if (!res.ok) { setError(json.error || 'Could not remove'); return; }
-        setSel(new Set()); load();
+        if (!res.ok) {
+            if (json.busy) { setMoving(json.busy); setMoveTo({}); }
+            setError(json.error || 'Could not remove'); return;
+        }
+        setMoving(null); setSel(new Set()); load();
     };
 
     if (error && !data) return <p className="text-center text-gray-500 py-16">{error}</p>;
@@ -168,6 +178,26 @@ export default function RoomGroups() {
             <p className="text-[13px] text-gray-500 px-1 mb-4">{totalRooms} rooms{pid === 'all' ? ` in ${shown.length} properties` : ''}</p>
 
             {error && <p className="text-[13px] text-red-600 bg-red-50 rounded-xl px-3 py-2 mb-3">{error}</p>}
+            {moving && selProp && (
+                <div className="rounded-2xl border border-amber-200 bg-amber-50 p-4 mb-3 space-y-3">
+                    <p className="text-[13px] font-semibold text-amber-900">Move these guests to another room of {selProp.name}, then the room is removed:</p>
+                    {moving.map(m => (
+                        <div key={m.roomId} className="space-y-1">
+                            <p className="text-[13px] text-amber-900"><b>{m.code}</b>: {m.guests.join(', ') || 'whole-flat booking'}</p>
+                            <select className="h-11 w-full rounded-xl border border-gray-200 bg-white px-3 text-[15px]" value={moveTo[m.roomId] || ''}
+                                onChange={e => setMoveTo({ ...moveTo, [m.roomId]: e.target.value })}>
+                                <option value="">Move them to…</option>
+                                {selProp.units.filter(u => !sel.has(u.id)).map(u => <option key={u.id} value={u.id}>{u.code}</option>)}
+                            </select>
+                        </div>
+                    ))}
+                    <div className="flex gap-2">
+                        <button type="button" disabled={busy || moving.some(m => !moveTo[m.roomId])} onClick={() => sendRemove(moveTo)}
+                            className="flex-1 h-11 rounded-xl bg-gray-900 text-white font-semibold text-[14px] disabled:opacity-40">Move guests and remove</button>
+                        <button type="button" onClick={() => { setMoving(null); setError(null); }} className="h-11 px-4 rounded-xl border border-gray-300 text-[14px] font-semibold">Cancel</button>
+                    </div>
+                </div>
+            )}
 
             {view === 'now' ? <RoomsNow propertyId={pid} /> : (<>
 

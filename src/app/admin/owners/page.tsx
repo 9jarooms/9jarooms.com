@@ -47,6 +47,21 @@ export default function OwnersPage() {
         setShowModal(true);
     }
 
+    async function resetPassword(owner: Owner) {
+        const password = prompt(`New password for ${owner.name} (at least 12 characters):`);
+        if (!password) return;
+        const res = await fetch('/api/admin/users', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: owner.id, password }) });
+        const data = await res.json();
+        if (data.error) setError(data.error); else setSuccess(`New password set for ${owner.name}. They have been signed out everywhere.`);
+    }
+
+    async function removeLogin(owner: Owner) {
+        if (!confirm(`Remove ${owner.name}'s login? They can no longer sign in. Their properties and history stay.`)) return;
+        const res = await fetch(`/api/admin/users?id=${encodeURIComponent(owner.id)}`, { method: 'DELETE' });
+        const data = await res.json();
+        if (data.error) setError(data.error); else { setSuccess(`${owner.name}'s login was removed.`); fetchOwners(); }
+    }
+
     function handleCloseModal() {
         setShowModal(false);
         setEditingId(null);
@@ -239,6 +254,12 @@ export default function OwnersPage() {
                                             className="p-1.5 text-gray-400 hover:text-blue-500 hover:bg-blue-50 rounded-lg transition-colors" title="Edit">
                                             <Pencil size={14} />
                                         </button>
+                                        {owner.user_id ? (
+                                            <>
+                                                <button onClick={() => resetPassword(owner)} className="ml-2 text-xs font-semibold text-gray-500 hover:text-gray-900">New password</button>
+                                                <button onClick={() => removeLogin(owner)} className="ml-2 text-xs font-semibold text-red-600 hover:text-red-800">Remove login</button>
+                                            </>
+                                        ) : <span className="ml-2 text-xs text-gray-400">No login</span>}
                                     </td>
                                 </tr>
                             ))}

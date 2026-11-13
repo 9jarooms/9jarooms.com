@@ -10,7 +10,7 @@ export interface ActivityEvent {
     by?: string | null;   // the staff user who did it (so their own phone does not alert them)
 }
 
-const BOOKING = 'id, guest_name, status, total_amount, booking_source, check_in, check_out, nights, created_at, created_by, checked_in_at, checked_out_at, expires_at, room:rooms(unit_code, name), property:properties(name)';
+const BOOKING = 'id, guest_name, status, total_amount, booking_source, check_in, check_out, nights, created_at, created_by, viewing_with, checked_in_at, checked_out_at, expires_at, room:rooms(unit_code, name), property:properties(name)';
 
 export async function GET(request: NextRequest) {
     const auth = await requireCrm();
@@ -44,7 +44,7 @@ export async function GET(request: NextRequest) {
         if (!b.created_by && ['expired', 'cancelled'].includes(b.status)) continue;
         const lock = b.status === 'pending' || (b.expires_at && b.status === 'expired');
         ev.push({ id: `new-${b.id}`, at: b.created_at, by: b.created_by, kind: b.created_by ? (lock ? 'lock' : 'booking') : 'online', who: b.created_by ? who(b.created_by) : '',
-            text: b.created_by ? `${lock ? 'locked' : 'booked'} ${where(b)} for ${b.guest_name}` : `${b.guest_name} booked ${where(b)} on the website`,
+            text: b.created_by ? `${lock ? (b.viewing_with ? 'held' : 'locked') : 'booked'} ${where(b)} for ${b.guest_name}${b.viewing_with ? ` (viewing with ${who(b.viewing_with, 'a caretaker')})` : ''}` : `${b.guest_name} booked ${where(b)} on the website`,
             detail: stay(b), amount: Number(b.total_amount), bookingId: b.id });
     }
     for (const b of (ins.data || []) as any[]) ev.push({ id: `in-${b.id}`, at: b.checked_in_at, kind: 'checkin', who: '', text: `${b.guest_name} checked in to ${where(b)}`, detail: stay(b), bookingId: b.id });
@@ -75,11 +75,16 @@ export async function GET(request: NextRequest) {
         property_added: d => `added the property ${d.what}`,
         property_removed: d => `deleted the property ${d.what}`,
         listing_text_changed: d => `edited ${d.fields} of ${d.what}`,
+        guest_text_changed: d => `changed the ${String(d.field).toLowerCase()} of ${d.what}`,
+        address_changed: d => `changed the address of ${d.what} to ${d.to || '(empty)'}`,
+        site_changed: d => `changed the website's ${d.what}${d.to ? ` to ${d.to}` : ''}`,
         ...(auth.role === 'admin' ? {
             staff_added: (d: any) => `created the login ${d.username} (${d.role})`,
             staff_removed: () => 'removed a team member',
             owner_added: (d: any) => `created the owner login ${d.username}`,
-            owner_changed: (d: any) => `edited owner ${d.name || ''}${d.payout ? ' (payout account changed)' : ''}`,
+            owner_changed: (d: any) => `edited owner ${d.name || ''}${d.payout ? ' (payout account changed)' : ''}${d.email ? ` (login email now ${d.email})` : ''}`,
+            owner_removed: (d: any) => `removed the login of owner ${d.name || ''}`,
+            owner_password_reset: (d: any) => `set a new password for owner ${d.name || ''}`,
             password_reset: () => 'set a new password for a team member',
             bank_changed: (d: any) => `changed the bank account to ${d.bank} ending ${d.accountEnding}`,
         } : {}),

@@ -22,6 +22,9 @@ export interface OpsBooking {
     adults?: number | null; children?: number | null;
     checked_in_at?: string | null; checked_out_at?: string | null;
     expires_at?: string | null;
+    created_by?: string | null;
+    viewing_with?: string | null;      // caretaker showing the room (a viewing hold)
+    viewing_when?: string | null;
     room?: { unit_code: string | null; name: string } | null;
     property?: { id: string; name: string } | null;
 }
@@ -36,6 +39,8 @@ export interface OpsToday {
     lapsed?: OpsBooking[];      // transfer locks that ran out in the last hour (money may still come)
     refundsDue?: OpsBooking[] | null;  // more received than the stay costs (cancelled count as ₦0); null = could not load
     serverNow?: number;
+    me?: string;
+    caretakers?: { id: string; name: string }[];
 }
 export type UnitKind = 'free' | 'occupied' | 'arriving' | 'cleaning' | 'maintenance';
 export interface UnitState { kind: UnitKind; booking?: OpsBooking }

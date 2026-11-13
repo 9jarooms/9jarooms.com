@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { requireCrm } from '@/lib/auth/require-crm';
-import { audit } from '@/lib/booking/crm-ops';
+import { audit, logPrice } from '@/lib/booking/crm-ops';
 import { pushToAdmins } from '@/lib/push';
 import { ownImage } from '@/lib/own-image';
 import { z } from 'zod';
@@ -147,6 +147,7 @@ export async function POST(request: NextRequest) {
     }
 
     await audit(supabase, auth.user!.id, null, 'property_added', { what: body.name });
+    for (const t of body.roomTypes || []) await logPrice(supabase, auth.user!.id, `${t.name}, ${body.name}`, null, t.pricePerNight);
     await pushToAdmins(supabase, 'New property added', `${body.name} at ₦${Math.round(body.pricePerNight).toLocaleString('en-NG')} a night`, auth.user!.id);
     return NextResponse.json({ success: true, property });
 }
@@ -162,7 +163,7 @@ const patchSchema = z.object({
     pricePerNight: z.number().positive().optional(),
     description: z.string().max(3000).optional().nullable(),
     images: z.array(ownImage).max(40).optional(),
-    thumbnail: ownImage.optional().nullable(),
+    thumbnail: ownImage.or(z.literal('')).optional().nullable(),
     wholeApartmentPrice: z.number().positive().nullable().optional(),
     twoBedPrice: z.number().positive().nullable().optional(),
 });
@@ -177,7 +178,7 @@ export async function PATCH(request: NextRequest) {
     const body = parsed.data;
 
     // price and live-on-the-website changes leave a trail and tell the owner
-    const { data: before } = await supabase.from('properties').select('name, is_active, price_per_night, whole_apartment_price, two_bed_price').eq('id', body.propertyId).single();
+    const { data: before } = await supabase.from('properties').select('name, address, is_active, price_per_night, whole_apartment_price, two_bed_price').eq('id', body.propertyId).single();
     if (before) {
         const money: [string, unknown, unknown][] = [['nightly price', before.price_per_night, body.pricePerNight], ['whole-flat price', before.whole_apartment_price, body.wholeApartmentPrice], ['2-bed price', before.two_bed_price, body.twoBedPrice]];
         for (const [label, from, to] of money) {
@@ -188,6 +189,11 @@ export async function PATCH(request: NextRequest) {
         }
         const edited = [body.name !== undefined && 'the name', body.description !== undefined && 'the description', body.address !== undefined && 'the address', body.images !== undefined && 'the photos'].filter(Boolean);
         if (edited.length) await audit(supabase, auth.user!.id, null, 'listing_text_changed', { what: before.name, fields: edited.join(', ') });
+        // guests are sent here: a changed address is never silent
+        if (body.address !== undefined && (body.address || '') !== (before.address || '')) {
+            await audit(supabase, auth.user!.id, null, 'address_changed', { what: before.name, from: before.address, to: body.address });
+            await pushToAdmins(supabase, 'Property address changed', `${before.name}: ${body.address || '(empty)'}`, auth.user!.id);
+        }
         if (body.isActive !== undefined && before.is_active !== body.isActive) {
             await audit(supabase, auth.user!.id, null, 'listing_changed', { what: before.name, live: body.isActive });
             await pushToAdmins(supabase, body.isActive ? 'Property put on the website' : 'Property taken off the website', before.name, auth.user!.id);

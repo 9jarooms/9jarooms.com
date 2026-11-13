@@ -6,8 +6,11 @@ import { computeOptions, groupDuplexes, freeDuplexes, type ApartmentLite, type R
 import { findFreeUnits, priceRoomTypeStay, isBlockedSlot } from '@/lib/booking/room-types';
 import { claimDates, releaseClaim, reclaim, holdExpiry, stayDates, lagosToday, overstayRooms, HOLD_MINUTES, MAX_LOCK_MINUTES, WEBSITE_HOLD_MINUTES } from '@/lib/booking/hold';
 import { notifyCaretakersHold } from '@/lib/booking/notify-caretakers';
-import { pushBooking, pushToAdmins } from '@/lib/push';
+import { pushBooking, pushToAdmins, pushToUser } from '@/lib/push';
 import { audit } from '@/lib/booking/crm-ops';
+
+const MAX_VIEWING_HOURS = 24;
+const MAX_OPEN_VIEWINGS = 5;   // per rep, so rooms cannot be tied up "for viewings"
 
 const bookingSchema = z.object({
     roomId: z.string().uuid().optional(),
@@ -29,6 +32,13 @@ const bookingSchema = z.object({
     payBy: z.enum(['paystack', 'transfer']).optional(),
     // staff: how long to lock the room for, in minutes (the longest is an hour)
     lockMinutes: z.number().int().min(5).max(MAX_LOCK_MINUTES).optional().nullable(),
+    // reps: the guest wants to see the room first. A caretaker shows it; the room is held for up to
+    // 24 hours, and if the guest pays, the 1.5% commission is shared 50/50 between rep and caretaker.
+    viewing: z.object({
+        caretakerId: z.string().uuid(),
+        hours: z.number().int().min(1).max(MAX_VIEWING_HOURS),
+        when: z.string().trim().max(60).optional().nullable(),
+    }).optional().nullable(),
     // staff only: the price agreed with the guest (whole stay), money taken now, and a retry id
     totalAmount: z.number().min(0).optional().nullable(),
     deposit: z.object({ amount: z.number().positive(), method: z.string().max(40).optional().nullable(), reference: z.string().trim().max(80).optional().nullable() }).optional().nullable(),
@@ -184,6 +194,9 @@ export async function POST(request: NextRequest) {
         const { propertyId, mode, guestName, guestEmail, guestPhone, checkIn, checkOut, userId, isManualBooking } = body;
         let { whatsappUserPhone, bookingSource } = body;
         const isHold = !!(isManualBooking && body.hold);
+        if (isHold && (body.bookingType === 'maintenance' || bookingSource === 'maintenance')) {
+            return NextResponse.json({ error: 'A maintenance block is not locked for payment. Block the room instead.' }, { status: 400 });
+        }
         const clientNet = networkKey(request.headers.get('x-forwarded-for'));
         // staff locks are paid by bank transfer and confirmed when the money is seen in the account.
         // No Paystack link: Paystack money arrives a day later, too late to refund a guest who paid
@@ -287,17 +300,20 @@ export async function POST(request: NextRequest) {
             // the same guest trying again from the same connection (a failed card, the back button):
             // they go back to the checkout they already have, instead of being locked out by their own hold
             const retryEmail = (guestEmail || user?.email || '').trim().toLowerCase();
-            if (clientNet && retryEmail) {
+            const retryPhone = (guestPhone || '').replace(/\D/g, '').slice(-10);
+            if (clientNet && retryEmail && retryPhone.length === 10) {
                 const { data: same } = await supabase.from('bookings')
-                    .select('id, room_id, room_type_id, booking_mode, expires_at, paystack_reference, paystack_authorization_url')
+                    .select('id, room_id, room_type_id, booking_mode, expires_at, guest_phone, paystack_authorization_url')
                     .eq('status', 'pending').eq('property_id', propertyId).eq('check_in', checkIn).eq('check_out', checkOut)
                     .eq('guest_email', retryEmail).eq('client_ip', clientNet).gt('expires_at', new Date().toISOString())
                     .not('paystack_authorization_url', 'is', null).limit(5);
-                const match = (same || []).find(b => b.booking_mode === mode && (mode !== 'single' || (body.roomTypeId ? b.room_type_id === body.roomTypeId : b.room_id === roomId)));
+                // the website sends a grouped listing's id as roomId
+                const match = (same || []).find(b => b.booking_mode === mode && (b.guest_phone || '').replace(/\D/g, '').slice(-10) === retryPhone
+                    && (mode !== 'single' || b.room_id === roomId || b.room_type_id === (body.roomTypeId ?? roomId)));
                 if (match) {
                     return NextResponse.json({
                         success: true, bookingId: match.id, paystackUrl: match.paystack_authorization_url,
-                        payUrl: `${request.nextUrl.origin}/booking/pay/${match.id}`, reference: match.paystack_reference, expiresAt: match.expires_at,
+                        payUrl: `${request.nextUrl.origin}/booking/pay/${match.id}`, expiresAt: match.expires_at,
                         holdMinutes: Math.max(Math.round((new Date(match.expires_at).getTime() - Date.now()) / 60000), 1),
                     });
                 }
@@ -312,6 +328,25 @@ export async function POST(request: NextRequest) {
             // staff cannot quietly backdate a stay (an admin can, for corrections)
             const { data: mine } = await supabase.from('user_roles').select('role').eq('user_id', user.id).eq('role', 'admin').maybeSingle();
             if (!mine) return NextResponse.json({ error: 'A stay that started more than 2 days ago can only be entered by an admin.' }, { status: 403 });
+        }
+        // a viewing: only reps and admins hand one over, only to a caretaker, only as a lock
+        let viewing: { caretakerId: string; hours: number; when: string | null; name: string } | null = null;
+        if (body.viewing) {
+            if (!isHold || mode !== 'single' || body.bookingType === 'maintenance') return NextResponse.json({ error: 'A viewing holds one room for a guest' }, { status: 400 });
+            const { data: mine } = await supabase.from('user_roles').select('role').eq('user_id', user.id).in('role', ['admin', 'customer_rep']).limit(1).maybeSingle();
+            if (!mine) return NextResponse.json({ error: 'Viewings are handed over by customer reps' }, { status: 403 });
+            // whoever shows the room: a caretaker or another rep, never the person holding it
+            const { data: ct } = body.viewing.caretakerId === user.id ? { data: null } : await supabase.from('user_roles').select('role').eq('user_id', body.viewing.caretakerId).in('role', ['caretaker', 'customer_rep']).limit(1).maybeSingle();
+            const { data: ctUser } = await supabase.auth.admin.getUserById(body.viewing.caretakerId);
+            if (!ct || !ctUser?.user || (ctUser.user.banned_until && new Date(ctUser.user.banned_until).getTime() > Date.now())) {
+                return NextResponse.json({ error: 'Pick who will show the room (not yourself)' }, { status: 400 });
+            }
+            if (!(guestPhone || '').replace(/\D/g, '').match(/\d{10}$/)) return NextResponse.json({ error: "Enter the guest's phone number, so whoever shows the room can call them" }, { status: 400 });
+            const { count: open } = await supabase.from('bookings').select('id', { count: 'exact', head: true })
+                .eq('created_by', user.id).eq('status', 'pending').not('viewing_with', 'is', null).gt('expires_at', new Date().toISOString());
+            if ((open || 0) >= MAX_OPEN_VIEWINGS) return NextResponse.json({ error: `You already have ${MAX_OPEN_VIEWINGS} rooms held for viewings. Release one before holding another.` }, { status: 409 });
+            viewing = { caretakerId: body.viewing.caretakerId, hours: body.viewing.hours, when: body.viewing.when || null,
+                name: ctUser.user.app_metadata?.name || (ctUser.user.email || '').split('@')[0] };
         }
         if (isInternalBooking && stayDates(checkIn, checkOut).length > 365) {
             return NextResponse.json({ error: 'A stay can be at most a year. Make a second booking for the rest.' }, { status: 400 });
@@ -580,6 +615,7 @@ export async function POST(request: NextRequest) {
                     created_by: isInternalBooking && bookingType !== 'maintenance' ? user.id : null,
                     client_ip: isInternalBooking ? null : clientNet,
                     link_amount: isInternalBooking ? null : totalAmount,
+                    standard_rate: pricePerNight,
                 })
                 .select()
                 .single();
@@ -772,7 +808,7 @@ export async function POST(request: NextRequest) {
         // 3. Create Booking
         const initialStatus = isInternalBooking && !isHold ? 'confirmed' : 'pending';
         const reference = generateReference();
-        const expiresAt = holdExpiry(Date.now(), isHold ? (body.lockMinutes ?? HOLD_MINUTES) : WEBSITE_HOLD_MINUTES);
+        const expiresAt = holdExpiry(Date.now(), viewing ? viewing.hours * 60 : isHold ? (body.lockMinutes ?? HOLD_MINUTES) : WEBSITE_HOLD_MINUTES);
 
         // Determine booking source for CRM tracking
         let source = bookingSource || 'website';
@@ -818,6 +854,8 @@ export async function POST(request: NextRequest) {
                 client_request_id: isInternalBooking ? body.requestId || null : null,
                 client_ip: isInternalBooking ? null : clientNet,
                 link_amount: isInternalBooking ? null : totalAmount,
+                standard_rate: Math.round(standardTotal / Math.max(nightCount, 1)),
+                ...(viewing ? { viewing_with: viewing.caretakerId, viewing_when: viewing.when } : {}),
                 ...(isInternalBooking && body.totalAmount != null ? { price_per_night: Math.round(totalAmount / Math.max(nightCount, 1)) } : {}),
             })
             .select()
@@ -894,7 +932,14 @@ export async function POST(request: NextRequest) {
                 return NextResponse.json({ error: /reference/i.test(depErr.message) ? 'That transfer reference was just recorded on another booking.' : 'Could not record the payment. Nothing was booked; try again.' }, { status: 409 });
             }
         }
-        if (transferHold) return transferHoldResponse(supabase, booking.id, expiresAt, { total: totalAmount, roomId });
+        if (viewing) {
+            await pushToUser(supabase, viewing.caretakerId, {
+                title: 'Viewing for you', tag: `viewing-${booking.id}`, url: '/dashboard',
+                body: `${guestName}${guestPhone ? ` (${guestPhone})` : ''} wants to see ${room?.unit_code || room?.name || 'the room'}${viewing.when ? ` · ${viewing.when}` : ''}. Held for ${viewing.hours} h.`,
+            });
+            await audit(supabase, user.id, booking.id, 'viewing_handed', { to: viewing.name, hours: viewing.hours, when: viewing.when });
+        }
+        if (transferHold) return transferHoldResponse(supabase, booking.id, expiresAt, { total: totalAmount, roomId, viewingWith: viewing?.name || null });
         // 6. Initialize Paystack for public bookings AND operator bookings (operator sends link to client)
         if (!isInternalBooking || bookingSource === 'operator' || isHold) {
             try {

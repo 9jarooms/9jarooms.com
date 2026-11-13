@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { requireCrm } from '@/lib/auth/require-crm';
 import { z } from 'zod';
-import { INTERNAL_DOMAIN, usernameOf } from '@/lib/staff-names';
+import { INTERNAL_DOMAIN, usernameOf, displayName } from '@/lib/staff-names';
 import { audit } from '@/lib/booking/crm-ops';
 import { pushToAdmins } from '@/lib/push';
 
@@ -25,7 +25,7 @@ export async function GET() {
     const order: Record<string, number> = { admin: 0, customer_rep: 1, caretaker: 2 };
     const staff = (roles || []).map(r => {
         const u = byId.get(r.user_id);
-        return { userId: r.user_id, role: r.role, email: auth.role === 'admin' || usernameOf(u?.email) ? u?.email || '(unknown)' : '(hidden)', username: usernameOf(u?.email), name: u?.user_metadata?.name || null, createdAt: u?.created_at, banned: !!(u as any)?.banned_until };
+        return { userId: r.user_id, role: r.role, email: auth.role === 'admin' || usernameOf(u?.email) ? u?.email || '(unknown)' : '(hidden)', username: usernameOf(u?.email), name: u?.app_metadata?.name || null, createdAt: u?.created_at, banned: !!(u as any)?.banned_until };
     }).filter(s => !s.banned).sort((a, b) => (order[a.role] ?? 9) - (order[b.role] ?? 9) || a.email.localeCompare(b.email));
     return NextResponse.json({ staff, myRole: auth.role });
 }
@@ -83,6 +83,9 @@ export async function PATCH(request: NextRequest) {
     if (auth.role !== 'admin') return NextResponse.json({ error: 'Only an admin can reset passwords' }, { status: 403 });
     const parsed = resetSchema.safeParse(await request.json());
     if (!parsed.success) return NextResponse.json({ error: 'Password must be at least 12 characters' }, { status: 400 });
+    // told before it happens: if this is a stolen admin login, the person losing access still gets it
+    const { data: target } = await auth.adminClient!.auth.admin.getUserById(parsed.data.userId);
+    await pushToAdmins(auth.adminClient!, 'Password reset by an admin', displayName(target?.user ?? undefined), auth.user!.id);
     const { error } = await auth.adminClient!.auth.admin.updateUserById(parsed.data.userId, { password: parsed.data.password });
     if (error) return NextResponse.json({ error: error.message }, { status: 400 });
     // a new password signs that person out everywhere (for example a stolen phone)
@@ -108,6 +111,8 @@ export async function DELETE(request: NextRequest) {
         return NextResponse.json({ error: 'You cannot remove your own access' }, { status: 400 });
     }
 
+    const { data: target } = await supabase.auth.admin.getUserById(userId);
+    await pushToAdmins(supabase, 'Team member removed', `${displayName(target?.user ?? undefined)} (${role})`, auth.user!.id);
     const { error } = await supabase
         .from('user_roles')
         .delete()

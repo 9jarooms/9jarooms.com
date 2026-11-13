@@ -53,9 +53,9 @@ export async function PATCH(request: NextRequest) {
     const { bookingIds, status } = parsed.data;
     const supabase = auth.adminClient!;
     // the amount verified is saved with the check: a later change to the stay resets the check
-    const { data: rows } = await supabase.from('bookings').select('id, total_amount, created_by').in('id', bookingIds);
+    const { data: rows } = await supabase.from('bookings').select('id, total_amount, created_by, viewing_with').in('id', bookingIds);
     // nobody approves their own commission: another admin does
-    if ((rows || []).some(r => r.created_by === auth.user!.id)) {
+    if ((rows || []).some(r => r.created_by === auth.user!.id || r.viewing_with === auth.user!.id)) {
         return NextResponse.json({ error: 'These include your own bookings. Another admin has to check your commission.' }, { status: 403 });
     }
     const changed = (rows || []).filter(r => parsed.data.totals && parsed.data.totals[r.id] != null && Math.round(parsed.data.totals[r.id]) !== Math.round(Number(r.total_amount)));

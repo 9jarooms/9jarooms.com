@@ -63,7 +63,7 @@ export const paymentConfirmed = (inngest as any).createFunction(
                 if (phone.startsWith('0')) phone = '234' + phone.slice(1);
                 else if (phone.length === 10 && !phone.startsWith('234')) phone = '234' + phone;
 
-                console.log(`[WhatsApp Confirm] Sending to: ${phone} (original: ${targetPhone})`);
+                console.log(`[WhatsApp Confirm] Sending for booking ${(booking as any).id}`);
 
                 const property = (booking as any).property;
                 const checkInDate = new Date(booking.check_in).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });

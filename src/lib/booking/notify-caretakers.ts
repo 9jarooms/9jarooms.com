@@ -67,7 +67,7 @@ async function send(to: string[], text: string): Promise<{ sent: number; reason?
             }
             sent++;
         } catch (e: any) {
-            console.warn(`[caretaker alert] ${phone}: ${e?.message || e}`);
+            console.warn(`[caretaker alert] failed: ${e?.message || e}`);
         }
     }
     return { sent };

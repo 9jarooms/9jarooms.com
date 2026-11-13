@@ -9,7 +9,7 @@ import {
 
 const PAY_METHODS = ['Cash', 'Bank Transfer', 'POS', 'Moniepoint', 'Other'];
 
-interface Detail { booking: any; payments: any[]; paid: number; units: any[]; history?: { at: string; who: string; action: string; detail: any }[] }
+interface Detail { booking: any; payments: any[]; paid: number; units: any[]; viewingWith?: string | null; history?: { at: string; who: string; action: string; detail: any }[] }
 
 const HISTORY_LABEL: Record<string, string> = {
     payment_removed: 'removed a payment', refund: 'recorded a refund', total_changed: 'changed the price', agreed_price: 'set an agreed price',
@@ -251,6 +251,11 @@ export default function BookingSheet({ bookingId, role, today, onClose, onChange
                     <p className="text-[13px] text-purple-900 font-semibold">
                         Unit held · {holdCountdown(b) || 'no expiry'}. It frees itself if the guest does not pay.
                     </p>
+                    {data.viewingWith && (
+                        <p className="text-[13px] text-purple-900">
+                            Viewing with <b>{data.viewingWith}</b>{b.viewing_when ? ` · ${b.viewing_when}` : ''}. If they pay, record the payment here: the commission is shared 50/50.
+                        </p>
+                    )}
                     {b.paystack_authorization_url && (
                         <a
                             href={waLink(b.guest_phone, `Hello ${b.guest_name}, this is 9jaRooms. Your payment link for ${unitLabel(b.room)} (${fmtDay(b.check_in)} to ${fmtDay(b.check_out)}, ${naira(b.total_amount)}): ${b.paystack_authorization_url}`) || `https://wa.me/?text=${encodeURIComponent(b.paystack_authorization_url)}`}
@@ -262,7 +267,7 @@ export default function BookingSheet({ bookingId, role, today, onClose, onChange
                     )}
                     <BigButton tone="secondary" busy={busy} icon={<Unlock size={18} />}
                         onClick={() => { if (confirm(`Release ${unitLabel(b.room)}? The unit goes back on the website now.`)) patch({ status: 'cancelled' }); }}>
-                        Release hold
+                        {data.viewingWith ? "Didn't take it · release the room" : 'Release hold'}
                     </BigButton>
                 </div>
             )}

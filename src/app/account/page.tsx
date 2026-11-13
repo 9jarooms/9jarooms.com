@@ -92,9 +92,9 @@ export default function CustomerAccountPage() {
         <div className="min-h-screen bg-gray-50 flex flex-col">
             <header className="fixed top-0 left-0 right-0 z-50 bg-white/80 backdrop-blur-md border-b border-gray-100">
                 <div className="max-w-7xl mx-auto px-6 h-20 flex items-center justify-between">
-                    <Link href="/" className="block">
+                    <a href="/" className="block">
                         <img src="/WHITE.jpg" alt="9jaRooms" className="h-[4.5rem] w-auto object-contain" />
-                    </Link>
+                    </a>
                     <button 
                         onClick={handleSignOut}
                         className="flex items-center gap-2 text-sm font-medium text-gray-500 hover:text-red-600 transition-colors"
@@ -169,9 +169,9 @@ export default function CustomerAccountPage() {
                                             </div>
                                             <h4 className="text-lg font-bold text-gray-900 mb-2">No upcoming trips</h4>
                                             <p className="text-gray-500 mb-8 max-w-sm mx-auto">Time to dust off your bags and start planning your next stunning stay.</p>
-                                            <Link href="/" className="inline-block bg-gray-900 text-white font-medium px-8 py-3.5 rounded-xl hover:bg-black transition-all hover:shadow-lg hover:shadow-gray-200">
+                                            <a href="/" className="inline-block bg-gray-900 text-white font-medium px-8 py-3.5 rounded-xl hover:bg-black transition-all hover:shadow-lg hover:shadow-gray-200">
                                                 Explore 9jaRooms
-                                            </Link>
+                                            </a>
                                         </div>
                                     ) : (
                                         <div className="space-y-5">
