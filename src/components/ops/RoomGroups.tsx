@@ -5,6 +5,7 @@ import { Check, Globe, EyeOff, Layers, ImageOff, Pencil, X, RefreshCw, Plus, Tra
 import { Sheet, BigButton, Field, Chips, inputCls, naira, fmtDay } from './shared';
 import RoomTypeSheet from './RoomTypeSheet';
 import RoomsNow from './RoomsNow';
+import NewGroupSheet from './NewGroupSheet';
 
 interface Unit { id: string; code: string; typeId: string | null; price: number | null }
 interface Group { id: string; name: string; price: number; live: boolean; images: string[] }
@@ -21,6 +22,7 @@ export default function RoomGroups() {
     const [sel, setSel] = useState<Set<string>>(new Set());
     const [grouping, setGrouping] = useState(false);
     const [adding, setAdding] = useState<string | null>(null);   // property id
+    const [newGroup, setNewGroup] = useState(false);
     const [edit, setEdit] = useState<string | null>(null);
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState<string | null>(null);
@@ -216,6 +218,11 @@ export default function RoomGroups() {
             )}
             {prop && <WholeFlat prop={prop} onSaved={load} />}
 
+            <button type="button" onClick={() => setNewGroup(true)}
+                className="w-full mb-4 h-14 rounded-2xl bg-green-700 text-white text-[16px] font-semibold flex items-center justify-center gap-2 shadow-sm hover:bg-green-800">
+                <Plus size={20} /> New group
+            </button>
+
             <p className="text-[11px] font-semibold uppercase tracking-widest text-gray-500 px-1 mb-2">
                 {view === 'price' ? 'Rooms at the same price, side by side. Tap to select, then Group' : 'Tap rooms to select them, then group them'}
             </p>
@@ -305,6 +312,10 @@ export default function RoomGroups() {
                 </div>
             )}
 
+            {newGroup && (
+                <NewGroupSheet props={data} initialPropId={prop?.id} onClose={() => setNewGroup(false)}
+                    onDone={() => { setNewGroup(false); setView('groups'); load(); }} />
+            )}
             {adding && data.find(p => p.id === adding) && (
                 <AddRoomsSheet prop={data.find(p => p.id === adding)!} groups={groupsOf(data.find(p => p.id === adding)!)}
                     onClose={() => setAdding(null)} onDone={() => { setAdding(null); load(); }} />
