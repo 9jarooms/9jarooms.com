@@ -64,8 +64,9 @@ export default function GroupClient({ group, others, fullNights, contactPhone, c
                 <nav className="text-[13px] text-gray-500 py-3"><Link href="/rooms" className="hover:text-gray-900">Rooms</Link> <span className="mx-1.5">›</span> <span className="text-gray-900">{group.title}</span></nav>
 
                 {!group.live && (
-                    <div className="mb-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-[13.5px] text-amber-900">
-                        <b>Preview.</b> This group is not on the website yet. The team switches it on in the console once its rooms, photos and address are set.
+                    <div className="mb-4 flex items-start gap-3 rounded-xl border-2 border-amber-400 bg-amber-100 px-4 py-3.5 text-amber-950">
+                        <span className="shrink-0 rounded-md bg-amber-400 px-2 py-0.5 text-[12px] font-extrabold uppercase tracking-wide text-black">Preview</span>
+                        <p className="text-[14.5px] font-semibold leading-snug">Not on the website yet. The team switches this group on once its rooms, photos and address are set.</p>
                     </div>
                 )}
 
@@ -77,6 +78,29 @@ export default function GroupClient({ group, others, fullNights, contactPhone, c
                         <h1 className="mt-1 text-[28px] sm:text-[34px] font-bold tracking-tight text-gray-900 leading-tight">{group.title}</h1>
                         <p className="mt-2 text-[17px] text-gray-900"><b>₦{group.price.toLocaleString()}</b> <span className="text-gray-500">/ night</span></p>
                         {group.summary && <p className="mt-4 text-[15.5px] leading-relaxed text-gray-700">{group.summary}</p>}
+
+                        {/* Arrival promise: the guest's main worry, answered first */}
+                        <div className="mt-5 overflow-hidden rounded-2xl border-2 border-[#9BE870] bg-[#0c1a0e] text-white">
+                            <div className="flex items-center gap-3 px-5 pt-5">
+                                <span className="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-[#9BE870] text-[#0c1a0e]"><ShieldCheck size={24} strokeWidth={2.4} /></span>
+                                <div>
+                                    <p className="text-[12px] font-bold uppercase tracking-[0.14em] text-[#9BE870]">Our promise to you</p>
+                                    <p className="text-[19px] sm:text-[21px] font-bold leading-tight">Not happy with your room? We&rsquo;ll move you or refund you.</p>
+                                </div>
+                            </div>
+                            <ol className="mt-4 grid gap-px bg-white/10 sm:grid-cols-3">
+                                {[
+                                    ['1', 'Check the room', 'Look around when you arrive, before you settle in.'],
+                                    ['2', 'Not happy? Tell us', 'Let us know within 1 hour of arriving.'],
+                                    ['3', 'We sort it', 'We move you to another room, or refund you in full.'],
+                                ].map(([n, h, t]) => (
+                                    <li key={n} className="bg-[#0c1a0e] px-5 py-4">
+                                        <p className="flex items-center gap-2 text-[15px] font-bold"><span className="grid h-6 w-6 place-items-center rounded-full bg-white/15 text-[12.5px]">{n}</span>{h}</p>
+                                        <p className="mt-1 text-[14px] leading-snug text-white/80">{t}</p>
+                                    </li>
+                                ))}
+                            </ol>
+                        </div>
 
                         {/* One room type */}
                         <div className="mt-6 rounded-2xl border border-gray-200 bg-white p-5">
@@ -102,19 +126,6 @@ export default function GroupClient({ group, others, fullNights, contactPhone, c
                                 </ul>
                             </div>
                         )}
-
-                        {/* Arrival promise */}
-                        <div className="mt-6 rounded-2xl bg-[#0c1a0e] p-5 text-white">
-                            <div className="flex items-start gap-3">
-                                <span className="mt-0.5 grid h-9 w-9 shrink-0 place-items-center rounded-full bg-white/10 text-[#9BE870]"><ShieldCheck size={18} /></span>
-                                <div>
-                                    <p className="font-semibold">Our promise</p>
-                                    <p className="mt-1 text-[14.5px] leading-relaxed text-white/80">
-                                        Have a look at your room when you arrive. If you are not happy with it, tell us within 1 hour and we will move you to another room or refund you in full.
-                                    </p>
-                                </div>
-                            </div>
-                        </div>
 
                         <div className="mt-6 flex flex-wrap gap-x-6 gap-y-2 text-[14px] text-gray-600">
                             {ci && <span className="inline-flex items-center gap-1.5"><Clock size={15} /> Check-in from {ci}</span>}
@@ -149,7 +160,12 @@ export default function GroupClient({ group, others, fullNights, contactPhone, c
                             </button>
                         )}
 
-                        <div className="mt-4 grid grid-cols-2 gap-2">
+                        <p className="mt-3 flex items-start gap-2 rounded-xl bg-green-50 px-3 py-2.5 text-[13.5px] font-semibold leading-snug text-green-900">
+                            <ShieldCheck size={18} className="mt-px shrink-0 text-green-700" />
+                            <span>Protected by our promise: not happy within 1 hour of arriving, we move you or refund you in full.</span>
+                        </p>
+
+                        <div className="mt-3 grid grid-cols-2 gap-2">
                             <a href={`tel:${contactPhone}`} className="flex h-11 items-center justify-center gap-2 rounded-xl border border-gray-200 text-[14px] font-medium text-gray-800"><Phone size={16} /> Call us</a>
                             <a href={waLink(contactWhatsapp, waText)} target="_blank" rel="noopener noreferrer" className="flex h-11 items-center justify-center gap-2 rounded-xl border border-gray-200 text-[14px] font-medium text-gray-800"><MessageCircle size={16} /> WhatsApp</a>
                         </div>
@@ -171,7 +187,7 @@ export default function GroupClient({ group, others, fullNights, contactPhone, c
                 <div className="mx-auto flex max-w-6xl items-center justify-between gap-3">
                     <div>
                         <p className="text-[16px] font-bold text-gray-900">₦{group.price.toLocaleString()} <span className="text-[13px] font-normal text-gray-500">/ night</span></p>
-                        <p className="text-[12px] text-gray-500">{nights > 0 ? `${nights} night${nights === 1 ? '' : 's'} · ₦${total.toLocaleString()}` : 'Instant confirmation'}</p>
+                        <p className="text-[12px] text-gray-500">{nights > 0 ? `${nights} night${nights === 1 ? '' : 's'} · ₦${total.toLocaleString()}` : 'Not happy? Moved or refunded'}</p>
                     </div>
                     {bookHref && pick?.live
                         ? <Link href={bookHref} className="rounded-xl bg-green-700 px-6 py-3 text-[15px] font-semibold text-white">Book now</Link>
