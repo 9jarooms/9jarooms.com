@@ -8,7 +8,7 @@ import { X, Minus, Plus, Phone, MessageCircle, LogIn, LogOut, AlertTriangle } fr
 // Types — mirror what /api/ops/today returns
 // ------------------------------------------------------------------
 export interface OpsProperty { id: string; name: string; area: string | null }
-export interface OpsRoomType { id: string; name: string; price_per_night: number | string | null; property_id?: string; images?: string[] | null; is_active?: boolean | null }
+export interface OpsRoomType { id: string; name: string; price_per_night: number | string | null; property_id?: string; images?: string[] | null; is_active?: boolean | null; description?: string | null }
 export interface OpsUnit {
     id: string; name: string; unit_code: string | null;
     room_type_id: string | null; price_per_night: number | string | null; property_id?: string;

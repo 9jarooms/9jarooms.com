@@ -16,6 +16,7 @@ export default function RoomTypeSheet({ type, unitCount, propertyName, onClose, 
     const [price, setPrice] = useState(type.price_per_night != null ? String(type.price_per_night) : '');
     const [visible, setVisible] = useState(type.is_active !== false);
     const [images, setImages] = useState<string[]>(type.images || []);
+    const [description, setDescription] = useState(type.description || '');
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState<string | null>(null);
 
@@ -27,7 +28,7 @@ export default function RoomTypeSheet({ type, unitCount, propertyName, onClose, 
         try {
             const res = await fetch('/api/crm/room-types', {
                 method: 'PATCH', headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ roomTypeId: type.id, name: name.trim(), pricePerNight: p, isActive: visible, images }),
+                body: JSON.stringify({ roomTypeId: type.id, name: name.trim(), pricePerNight: p, isActive: visible, images, description: description.trim() || null }),
             });
             const json = await res.json();
             if (!res.ok) throw new Error(json.error || 'Could not save');
@@ -58,8 +59,16 @@ export default function RoomTypeSheet({ type, unitCount, propertyName, onClose, 
             <Field label="Name on the website">
                 <input className={inputCls} value={name} onChange={e => setName(e.target.value)} />
             </Field>
+            <p className="-mt-1 text-[12.5px] leading-snug text-gray-500">
+                Website groups: rooms in the same area with the same name and the same price show as ONE card
+                (e.g. &ldquo;Studio&rdquo; at ₦35,000 in all three Garki buildings becomes &ldquo;Studio in Garki&rdquo;). Use the exact same name in each building.
+            </p>
             <Field label="Price per night (₦)" hint={`Applies to all ${unitCount} unit${unitCount === 1 ? '' : 's'}. Currently ${naira(type.price_per_night)}.`}>
                 <input type="number" inputMode="numeric" min={0} className={inputCls} value={price} onChange={e => setPrice(e.target.value)} />
+            </Field>
+
+            <Field label="Short description (website)" hint="One or two sentences guests read under the price, e.g. A private studio with its own kitchenette and bathroom.">
+                <textarea className={`${inputCls} h-auto min-h-[84px] py-2.5`} maxLength={500} value={description} onChange={e => setDescription(e.target.value)} />
             </Field>
 
             <Field label="Photos" hint={images.length === 0

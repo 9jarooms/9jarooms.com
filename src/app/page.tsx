@@ -3,6 +3,8 @@ import Header from '@/components/Header';
 import Footer from '@/components/Footer';
 import PropertyCard from '@/components/PropertyCard';
 import HomeSearch from '@/components/HomeSearch';
+import GroupCard from '@/components/GroupCard';
+import { loadGroups } from '@/lib/groups';
 import Image from 'next/image';
 import Link from 'next/link';
 import { Search, User } from 'lucide-react';
@@ -25,6 +27,7 @@ const TRUST_ITEMS = [
 export default async function HomePage() {
     const supabase = createAdminClient();
 
+    const groups = await loadGroups();
     const [propertiesRes, settingsRes] = await Promise.all([
         supabase.from('properties').select('*, bookings(count)').eq('is_active', true).neq('is_deleted', true),
         supabase.from('site_settings').select('value').eq('key', 'category_thumbnails').maybeSingle(),
@@ -108,74 +111,21 @@ export default async function HomePage() {
                     </div>
                 </div>
 
-                {/* ─── DESKTOP: Editorial featured grid ────────── */}
-                {hasProperties && (
-                    <section className="hidden md:block max-w-7xl mx-auto px-4 sm:px-6 lg:px-10 py-16">
-                        <div className="flex items-end justify-between mb-8">
+                {/* ─── CHOOSE YOUR ROOM (room groups, 9 Dec 2026) ── */}
+                {groups.length > 0 && (
+                    <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-10 pt-8 pb-4 md:pt-14">
+                        <div className="flex items-end justify-between mb-4 md:mb-6">
                             <div>
-                                <p className="text-green-600 text-[10px] font-bold uppercase tracking-widest mb-1.5">Our Collection</p>
-                                <h2 className="text-2xl font-bold text-gray-900 tracking-tight">Most Booked Properties</h2>
+                                <p className="text-green-600 text-[10px] font-bold uppercase tracking-widest mb-1.5">Affordable rooms in Abuja</p>
+                                <h2 className="text-[22px] md:text-2xl font-bold text-gray-900 tracking-tight">Choose your room</h2>
                             </div>
-                            <Link href="/properties" className="text-sm text-gray-400 hover:text-gray-900 transition-colors">
-                                View all →
-                            </Link>
+                            <Link href="/rooms" className="text-sm text-gray-400 hover:text-gray-900 transition-colors">See all →</Link>
                         </div>
-
-                        <div className="grid grid-cols-4 gap-4">
-                            {top4Properties.map((property: any) => (
-                                <PropertyCard key={property.id} property={property} />
-                            ))}
+                        <div className="grid grid-cols-2 gap-3 sm:gap-5 md:grid-cols-3 lg:grid-cols-4">
+                            {groups.slice(0, 8).map(g => <GroupCard key={g.slug} group={g} />)}
                         </div>
                     </section>
                 )}
-
-                {/* ─── MOBILE: Categories + Most Booked ────────── */}
-                <div className="md:hidden">
-                    {/* Category tiles */}
-                    <div className="px-4 pt-6 pb-2">
-                        <p className="text-[10px] font-bold text-gray-400 tracking-widest uppercase mb-3">Browse by Category</p>
-                        <div className="grid grid-cols-3 gap-2">
-                            {(['budget', 'standard', 'luxury'] as const).map((cat) => {
-                                const img = categoryHero[cat];
-                                const labels = { budget: 'Budget', standard: 'Standard', luxury: 'Luxury' };
-                                return (
-                                    <Link
-                                        key={cat}
-                                        href={`/properties?category=${cat}`}
-                                        className="relative aspect-square rounded-xl overflow-hidden group"
-                                    >
-                                        {img ? (
-                                            <Image src={img} alt={labels[cat]} fill sizes="33vw" className="object-cover transition-transform duration-500 group-hover:scale-105" />
-                                        ) : (
-                                            <div className="w-full h-full bg-gray-200" />
-                                        )}
-                                        <div className="absolute inset-0 bg-gradient-to-t from-black/60 via-transparent to-transparent" />
-                                        <p className="absolute bottom-0 left-0 right-0 pb-2 text-white text-[11px] font-semibold text-center">
-                                            {labels[cat]}
-                                        </p>
-                                    </Link>
-                                );
-                            })}
-                        </div>
-                    </div>
-
-                    {/* Most booked — horizontal scroll */}
-                    {hasProperties && (
-                        <div className="pt-6 pb-2">
-                            <div className="flex items-center justify-between px-4 mb-3">
-                                <h3 className="text-sm font-semibold text-gray-900">Most Booked</h3>
-                                <Link href="/properties" className="text-xs text-gray-400">View all →</Link>
-                            </div>
-                            <div className="px-4 flex gap-3 overflow-x-auto scrollbar-hide pb-2">
-                                {top4Properties.map((property: any) => (
-                                    <div key={property.id} className="shrink-0 w-[185px]">
-                                        <PropertyCard property={property} />
-                                    </div>
-                                ))}
-                            </div>
-                        </div>
-                    )}
-                </div>
 
                 {/* ─── STATS STRIP ─────────────────────────────── */}
                 <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-10 py-10 md:py-14">

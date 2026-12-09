@@ -115,6 +115,11 @@ export default function PropertyDetailClient({ property, rooms, availability, un
         if (ci < today || co <= ci) return;
         setCheckIn(ci);
         setCheckOut(co);
+        // a room-group page (/rooms/<group>) also says which room type: ?type=<room type id>
+        const type = q.get('type');
+        const room = type ? rooms.find(r => r.id === type) : null;
+        if (room) setSelectedRoom(room);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
 
     useEffect(() => {

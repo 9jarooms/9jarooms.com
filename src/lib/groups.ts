@@ -1,0 +1,168 @@
+import 'server-only';
+import { createAdminClient } from '@/lib/supabase/admin';
+
+// ROOM GROUPS — how the website sells rooms (owner decision, 9 Dec 2026).
+// A guest does not pick "room R3 for ₦25k"; they pick a GROUP: "Studio in Garki, ₦35,000".
+// Every room in a group is the same room type: same furniture, same finish, same price.
+//
+// A website group is built from the room types ("groups") the team already manages in the console
+// (Rooms & prices): room types that are switched on, in a listing that is on the website, with the
+// SAME area + SAME name + SAME price become ONE card. So:
+//   - three Garki buildings that each have a "Studio" group at ₦35,000 show as one "Studio in Garki" card;
+//   - a room at a different price is never folded in (Kaura's ₦30k and ₦40k rooms stay separate cards).
+// The team fixes the data in the console; nothing here needs code changes when rooms move.
+//
+// When a guest books, the group page picks the building (listing) and room type that has a free room
+// for every night, so the guest's confirmation carries that building's address.
+
+export type GroupMember = {
+    propertyId: string;
+    roomTypeId: string;
+    unitIds: string[];
+    live: boolean;              // the listing is on the website (false only in local preview)
+    checkIn: string | null;
+    checkOut: string | null;
+};
+
+export type RoomGroup = {
+    slug: string;
+    name: string;               // "Studio"
+    area: string;               // "Garki"
+    title: string;              // "Studio in Garki"
+    price: number;
+    images: string[];
+    includes: string[];         // what every room in the group has
+    summary: string | null;
+    maxGuests: number | null;
+    rooms: number;              // how many rooms of this type we run
+    buildings: number;
+    members: GroupMember[];
+    live: boolean;              // at least one member can take bookings
+};
+
+type Preview = {
+    showProperties?: string[];
+    properties?: Record<string, { area?: string }>;
+    hideTypes?: string[];
+    types?: Record<string, { name?: string }>;
+    groups?: Record<string, { images?: string[]; includes?: string[]; summary?: string }>;
+};
+
+// Local preview (never in production): lets the owner see the groups before the team fixes the data.
+async function loadPreview(): Promise<Preview | null> {
+    if (process.env.NODE_ENV === 'production') return null;
+    try {
+        const fs = await import('node:fs/promises');
+        const path = await import('node:path');
+        return JSON.parse(await fs.readFile(path.join(process.cwd(), 'preview.local.json'), 'utf8'));
+    } catch {
+        return null;
+    }
+}
+
+export const slugify = (s: string) => s.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+export const groupSlug = (area: string, name: string, price: number) => `${slugify(area)}-${slugify(name)}-${Math.round(price)}`;
+
+// "Studio" in "Garki" -> "Studio in Garki"; a name that already says the area is left alone.
+const titleOf = (name: string, area: string) => (name.toLowerCase().includes(area.toLowerCase()) ? name : `${name} in ${area}`);
+
+const cleanArea = (a: string | null | undefined) => {
+    const v = (a || '').trim();
+    return !v || v.toLowerCase() === 'abuja' ? 'Abuja' : v;
+};
+
+export async function loadGroups(): Promise<RoomGroup[]> {
+    const supabase = createAdminClient();
+    const preview = await loadPreview();
+    const show = new Set(preview?.showProperties || []);
+    const hide = new Set(preview?.hideTypes || []);
+
+    const { data: props } = await supabase
+        .from('properties')
+        .select('id, name, area, is_active, is_deleted, merged_into, amenities, images, thumbnail, check_in_time, check_out_time, description, room_types(id, name, price_per_night, images, is_active, max_guests, description, sort_order), rooms(id, room_type_id, is_active)')
+        .neq('is_deleted', true);
+
+    const map = new Map<string, RoomGroup & { _amen: string[][]; _imgs: string[] }>();
+    for (const p of (props || []) as any[]) {
+        if (p.merged_into) continue;
+        const live = !!p.is_active;
+        if (!live && !show.has(p.id)) continue;
+        const area = cleanArea(preview?.properties?.[p.id]?.area || p.area);
+        for (const t of (p.room_types || []) as any[]) {
+            if (!t.is_active || hide.has(t.id)) continue;
+            const unitIds = ((p.rooms || []) as any[]).filter(r => r.is_active && r.room_type_id === t.id).map(r => r.id);
+            if (unitIds.length === 0) continue;
+            const name = (preview?.types?.[t.id]?.name || t.name || '').trim();
+            const price = Number(t.price_per_night);
+            if (!name || !(price > 0)) continue;
+            const slug = groupSlug(area, name, price);
+            let g = map.get(slug);
+            if (!g) {
+                g = {
+                    slug, name, area, title: titleOf(name, area), price, images: [], includes: [], summary: null,
+                    maxGuests: null, rooms: 0, buildings: 0, members: [], live: false, _amen: [], _imgs: [],
+                };
+                map.set(slug, g);
+            }
+            g.members.push({ propertyId: p.id, roomTypeId: t.id, unitIds, live, checkIn: p.check_in_time, checkOut: p.check_out_time });
+            g.rooms += unitIds.length;
+            g.live = g.live || live;
+            g.maxGuests = Math.max(g.maxGuests || 0, Number(t.max_guests) || 0) || null;
+            g.summary = g.summary || t.description || null;
+            g._imgs.push(...(t.images || []));
+            if (Array.isArray(p.amenities)) g._amen.push(p.amenities.map(String));
+            if (!(t.images || []).length) g._imgs.push(...(p.thumbnail ? [p.thumbnail] : []), ...(p.images || []));
+        }
+    }
+
+    const groups: RoomGroup[] = [];
+    for (const g of map.values()) {
+        const extra = preview?.groups?.[g.slug];
+        g.buildings = new Set(g.members.map(m => m.propertyId)).size;
+        g.images = extra?.images?.length ? extra.images : [...new Set(g._imgs.filter(Boolean))];
+        // "What every room has" = only what EVERY building in the group lists (never promise what one lacks)
+        const amen = g._amen.length ? g._amen.reduce((a, b) => a.filter(x => b.includes(x))) : [];
+        g.includes = extra?.includes?.length ? extra.includes : amen;
+        g.summary = extra?.summary || g.summary;
+        const { _amen, _imgs, ...clean } = g;
+        void _amen; void _imgs;
+        groups.push(clean);
+    }
+    // areas in a fixed, familiar order, then cheapest first inside an area
+    const areaOrder = ['Garki', 'Kaura', 'Wuye', 'Wuse 2', 'Wuse'];
+    const rank = (a: string) => { const i = areaOrder.indexOf(a); return i === -1 ? 99 : i; };
+    return groups.sort((a, b) => rank(a.area) - rank(b.area) || a.area.localeCompare(b.area) || b.price - a.price);
+}
+
+export async function loadGroup(slug: string) {
+    const groups = await loadGroups();
+    const group = groups.find(g => g.slug === slug);
+    if (!group) return null;
+
+    // Which nights each member (building + room type) is FULL: every one of its rooms is taken.
+    // The group is full on a night only when every member is full.
+    const supabase = createAdminClient();
+    const unitIds = group.members.flatMap(m => m.unitIds);
+    const today = new Date().toISOString().slice(0, 10);
+    const { data: raw } = await supabase
+        .from('availability')
+        .select('room_id, date, status, booking:bookings(expires_at, status)')
+        .in('room_id', unitIds)
+        .gte('date', today);
+
+    const now = Date.now();
+    const taken = new Set(
+        ((raw || []) as any[])
+            .filter(s => s.status !== 'available')
+            .filter(s => !(s.status === 'held' && s.booking?.expires_at && new Date(s.booking.expires_at).getTime() < now))
+            .filter(s => !(s.booking?.status && ['cancelled', 'expired', 'no_show'].includes(s.booking.status)))
+            .map(s => `${s.room_id}|${s.date}`)
+    );
+    const dates = [...new Set(((raw || []) as any[]).map(s => s.date as string))];
+
+    const fullNights: Record<string, string[]> = {};
+    for (const m of group.members) {
+        fullNights[m.roomTypeId] = dates.filter(d => m.unitIds.every(u => taken.has(`${u}|${d}`))).sort();
+    }
+    return { group, others: groups.filter(g => g.slug !== slug), fullNights };
+}
