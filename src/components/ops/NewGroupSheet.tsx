@@ -89,6 +89,8 @@ export default function NewGroupSheet({ props, initialPropId, onClose, onDone }:
                 typeId = fresh.typeId;
                 rest = rest.slice(1);
             }
+            // keep it off the website until every step is done (the routes create groups switched on)
+            await post('/api/crm/room-types', 'PATCH', { roomTypeId: typeId, isActive: false });
             if (rest.length) {
                 setStep(`Adding ${rest.length} new room${rest.length === 1 ? '' : 's'}…`);
                 await post('/api/crm/rooms', 'POST', { propertyId: prop.id, codes: rest, roomTypeId: typeId });
@@ -100,7 +102,7 @@ export default function NewGroupSheet({ props, initialPropId, onClose, onDone }:
             });
             onDone();
         } catch (e: unknown) {
-            setError((e as Error)?.message || 'Could not create the group');
+            setError(`${(e as Error)?.message || 'Could not create the group'}. Anything already saved is hidden from the website: finish it with "Photos & price".`);
         } finally {
             setBusy(false); setStep(null);
         }
