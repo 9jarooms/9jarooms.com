@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import type { createAdminClient } from '@/lib/supabase/server';
-import { reclaim, roomsOfBooking, stayDates, lagosToday, overstayRooms } from '@/lib/booking/hold';
+import { reclaim, roomsOfBooking, stayDates, lagosToday, overstayRooms, claimDates, guestsInside } from '@/lib/booking/hold';
 import { pushToAdmins } from '@/lib/push';
 import { displayName } from '@/lib/staff-names';
 
@@ -188,6 +188,35 @@ export const bookingUpdateSchema = z.object({
 export type BookingUpdate = z.infer<typeof bookingUpdateSchema>;
 
 const LIVE_STATUSES = ['pending', 'confirmed', 'paid', 'checked_in'];
+
+// Which status a booking may move to by hand (audit 9 Dec, B2-02). Anything else, such as checking out
+// a guest who never checked in or turning a cancelled booking into a completed stay, is refused for
+// staff. Admins can still correct mistakes (it is logged like every status change).
+const NEXT_STATUS: Record<string, string[]> = {
+    pending: ['confirmed', 'checked_in', 'cancelled'],
+    expired: ['confirmed', 'checked_in', 'cancelled'],
+    confirmed: ['checked_in', 'cancelled', 'no_show'],
+    paid: ['checked_in', 'cancelled', 'no_show'],
+    checked_in: ['completed'],
+    completed: [],
+    cancelled: ['confirmed', 'checked_in'],
+    no_show: ['confirmed', 'checked_in'],
+};
+const STATUS_WORD: Record<string, string> = {
+    pending: 'on hold', expired: 'expired', confirmed: 'confirmed', paid: 'paid', checked_in: 'checked in',
+    completed: 'checked out', cancelled: 'cancelled', no_show: 'a no-show',
+};
+export function statusChangeRefused(booking: { status: string; check_in: string }, to: string, role: string | undefined, today: string): string | null {
+    // a no-show can only happen once the guest was due
+    if (to === 'no_show' && booking.check_in > today) return `The guest is not due until ${booking.check_in}. Cancel the booking instead of marking a no-show.`;
+    if (role === 'admin') return null;
+    if ((NEXT_STATUS[booking.status] || []).includes(to)) return null;
+    if (booking.status === 'checked_in' && (to === 'cancelled' || to === 'no_show')) {
+        return 'This guest is in the room, so the booking cannot be cancelled. Check them out instead: the nights they don\'t use go back on sale. If the check-in was a mistake, ask an admin.';
+    }
+    if (to === 'completed') return 'Only a guest who is checked in can be checked out.';
+    return `A booking that is ${STATUS_WORD[booking.status] || booking.status} cannot be made ${STATUS_WORD[to] || to}. Ask an admin if this needs correcting.`;
+}
 const DEAD = ['cancelled', 'no_show', 'expired', 'completed'];
 const BOOKING_SOURCES = ['website', 'whatsapp', 'phone', 'walk_in', 'referral', 'booking_com', 'airbnb', 'other', 'caretaker', 'operator', 'maintenance'];
 
@@ -201,6 +230,10 @@ export async function updateBooking(supabase: Db, id: string, body: BookingUpdat
     if (body.status === 'paid' && role !== 'admin') return fail('Only online payments mark a booking Paid. Record the payment instead.', 403);
     // a hold comes from a new lock, not by hand (it would reopen an old Paystack link)
     if (body.status === 'pending' && booking.status !== 'pending' && role !== 'admin') return fail('A booking cannot be put back on hold by hand. Make a new lock instead.', 403);
+    if (body.status && body.status !== booking.status) {
+        const why = statusChangeRefused(booking, body.status, role, lagosToday());
+        if (why) return fail(why, 409);
+    }
 
     const update: Record<string, unknown> = {};
     if (body.guestName !== undefined) update.guest_name = body.guestName;
@@ -223,6 +256,16 @@ export async function updateBooking(supabase: Db, id: string, body: BookingUpdat
     const rooms = await roomsOfBooking(supabase, booking);
     const today = lagosToday();
     let checkIn: string = booking.check_in, checkOut: string = booking.check_out, roomId: string = booking.room_id;
+
+    // Check-in guard (B1-06): never two guests checked in to one room. Checked before anything is
+    // changed, so a refused check-in leaves the booking exactly as it was.
+    if (body.status === 'checked_in' && booking.status !== 'checked_in') {
+        const into = rooms.length > 1 ? rooms : [body.roomId || booking.room_id];
+        const inside = await guestsInside(supabase, into, id);
+        if (inside.length) {
+            return fail(`${inside[0].guest_name} is still checked in to this room. Check them out (or move them) before checking in ${booking.guest_name}.`, 409);
+        }
+    }
 
     // --- Stay move / resize (also: checking in before the check-in date starts the stay today) ---
     const earlyCheckIn = body.status === 'checked_in' && booking.status !== 'checked_in' && booking.check_in > today && !body.checkIn;
@@ -276,7 +319,10 @@ export async function updateBooking(supabase: Db, id: string, body: BookingUpdat
             await supabase.from('availability').delete().eq('booking_id', id).gte('date', today);
         }
         if (body.status === 'cancelled' || body.status === 'no_show') {
-            await supabase.from('availability').delete().eq('booking_id', id);
+            // a guest who was in the room keeps the nights they slept in the history (B2-01); a booking
+            // that never started gives back every night (a walk-in may have taken one of them since)
+            if (booking.status === 'checked_in') await supabase.from('availability').delete().eq('booking_id', id).gte('date', today);
+            else await supabase.from('availability').delete().eq('booking_id', id);
             await audit(supabase, actorId, id, body.status, { from: booking.status });
         }
         if (['confirmed', 'paid', 'checked_in'].includes(body.status) && !LIVE_STATUSES.slice(1).includes(booking.status)) {
@@ -286,6 +332,23 @@ export async function updateBooking(supabase: Db, id: string, body: BookingUpdat
             update.expires_at = null;
         } else if (['confirmed', 'paid', 'checked_in'].includes(body.status)) {
             await supabase.from('availability').update({ status: 'booked' }).eq('booking_id', id).eq('status', 'held');
+        }
+        if (body.status === 'checked_in') {
+            // tonight and every night left must be this guest's: a missing night is claimed now, one that
+            // belongs to another booking stops the check-in (that is a double booking: sort it first)
+            const target = rooms.length > 1 ? rooms : [roomId];
+            const left = dateRange(checkIn > today ? checkIn : today, checkOut);
+            const clash = left.length ? await claimDates(supabase, target, left, 'booked', id) : [];
+            if (clash.length && !clash[0].booking_id) {
+                return fail(`The room is blocked on ${clash[0].date} (cleaning, maintenance or not set up). Clear the block or use another room.`, 409);
+            }
+            if (clash.length) {
+                const { data: other } = clash[0].booking_id
+                    ? await supabase.from('bookings').select('guest_name').eq('id', clash[0].booking_id).maybeSingle()
+                    : { data: null };
+                await pushToAdmins(supabase, 'Double booking stopped at check-in', `${booking.guest_name}: the room is also booked for ${other?.guest_name || 'another guest'} on ${clash[0].date}`, actorId);
+                return fail(`Stop: this room is also booked for ${other?.guest_name || 'another guest'} on ${clash[0].date}. Move one of the guests to another room first.`, 409);
+            }
         }
     }
 
@@ -359,6 +422,32 @@ export async function updateBooking(supabase: Db, id: string, body: BookingUpdat
 // ------------------------------------------------------------------
 const MANUAL_METHODS = ['Cash', 'Bank Transfer', 'Transfer', 'POS', 'Moniepoint', 'Other', 'Refund'];
 
+// A bank transfer must carry its reference (session ID), and one transfer pays one booking only
+// (audit 9 Dec, A2-03). The same reference typed with spaces, dashes, lower case, or a character more
+// or less at the front is still the same transfer: the last 10 characters are compared too.
+export const TRANSFER_METHODS = ['Bank Transfer', 'Transfer'];
+export async function checkTransferReference(supabase: Db, method: string | null | undefined, typed: string | null | undefined, amount: number, bookingId?: string, force = false): Promise<{ reference: string | null; error?: string; status?: number; warning?: string }> {
+    const plain = (typed || '').replace(/[^a-z0-9]/gi, '').toUpperCase();
+    const real = plain.length >= 6 && /\d/.test(plain);
+    if (amount > 0 && TRANSFER_METHODS.includes(method || '') && !real) {
+        return { reference: null, status: 400, error: 'Type the transfer reference (session ID) from the bank alert or receipt: at least 6 letters and numbers. It stops one transfer being used for two bookings.' };
+    }
+    if (!real) return { reference: null };
+    const esc = (x: string) => x.replace(/[%_\\]/g, c => '\\' + c);
+    const { data: same } = await supabase.from('booking_payments').select('booking_id, reference, booking:bookings(guest_name)').ilike('reference', esc(plain)).limit(1);
+    type Hit = { booking_id: string; reference: string | null; booking?: { guest_name?: string } | null };
+    const whoOf = (h: Hit) => h.booking_id === bookingId ? 'on this booking' : `for ${h.booking?.guest_name || 'another booking'}`;
+    const hit = same?.[0] as Hit | undefined;
+    if (hit) return { reference: plain, status: 409, error: `This transfer (reference ${hit.reference || plain}) was already recorded ${whoOf(hit)}. One transfer can only be recorded once.` };
+    // the same ending typed with a character more or less: very likely the same transfer, but it can be overridden
+    if (!force && plain.length >= 10) {
+        const { data: near } = await supabase.from('booking_payments').select('booking_id, reference, booking:bookings(guest_name)').ilike('reference', `%${esc(plain.slice(-10))}`).limit(1);
+        const n = near?.[0] as Hit | undefined;
+        if (n) return { reference: plain, status: 409, warning: 'duplicate', error: `A transfer ending ${plain.slice(-10)} was already recorded ${whoOf(n)} (reference ${n.reference}). Is this really a different transfer?` };
+    }
+    return { reference: plain };
+}
+
 export const paymentSchema = z.object({
     amount: z.number().refine(n => n !== 0, 'Amount cannot be 0'),
     method: z.string().max(40).optional().nullable(),
@@ -382,8 +471,9 @@ export async function recordPayment(supabase: Db, id: string, input: PaymentInpu
         .single();
     if (!booking) return fail('Booking not found', 404);
 
-    if (input.amount < 0 && (input.method !== 'Refund' || !['admin', 'customer_rep'].includes(role || ''))) {
-        return fail('Only an admin or customer rep can record a refund', 403);
+    // money going out is decided by an admin (audit 9 Dec, A2-04)
+    if (input.amount < 0 && (input.method !== 'Refund' || role !== 'admin')) {
+        return fail('Only an admin can record a refund. Ask an admin to record and send it.', 403);
     }
     if (input.method === 'Refund' && input.amount > 0) return fail('A refund is money going out: enter it as a negative amount.', 400);
     if (input.requestId) {
@@ -397,22 +487,17 @@ export async function recordPayment(supabase: Db, id: string, input: PaymentInpu
     if (!MANUAL_METHODS.includes(input.method)) return fail('Pick how it was paid: Cash, Bank Transfer, POS, Moniepoint or Other', 400);
     // a receipt can only be attached to the booking it was uploaded for
     if (input.receiptPath && !input.receiptPath.startsWith(`${id}/`)) return fail('That receipt belongs to another booking', 400);
-    // the reference and the receipt photo are optional. A real reference (some length, with digits)
-    // is checked so the same transfer cannot be recorded twice, however it is typed ("123-456" = "123456");
-    // anything else is kept as a note.
-    const plainRef = typed.replace(/[^a-z0-9]/gi, '').toUpperCase();
-    const realRef = plainRef.length >= 6 && /\d/.test(plainRef);
-    if (typed && !realRef) input = { ...input, note: [input.note, `Ref: ${typed}`].filter(Boolean).join(' · ') };
-    // a refund quotes a reference in its note; only incoming money is checked for repeats
-    const reference = isRefund || !realRef ? null : plainRef;
-    if (isRefund && typed) input = { ...input, note: [input.note, `Refund ref: ${typed}`].filter(Boolean).join(' · ') };
-    if (reference) {
-        const { data: used } = await supabase.from('booking_payments').select('booking_id, amount, booking:bookings(guest_name)')
-            .ilike('reference', reference.replace(/[%_\\]/g, c => '\\' + c)).maybeSingle();
-        if (used) {
-            const who = (used as any).booking?.guest_name || 'another booking';
-            return fail(`This transfer (reference ${reference}) was already recorded${used.booking_id === id ? ' on this booking' : ` for ${who}`}. One transfer can only be recorded once.`, 409);
-        }
+    // A transfer needs its reference; any real reference (some length, with digits) is checked so the
+    // same transfer cannot be recorded twice, however it is typed. Anything else is kept as a note.
+    // A refund quotes a reference in its note; only incoming money is checked for repeats.
+    let reference: string | null = null;
+    if (isRefund) {
+        if (typed) input = { ...input, note: [input.note, `Refund ref: ${typed}`].filter(Boolean).join(' · ') };
+    } else {
+        const ref = await checkTransferReference(supabase, input.method, typed, input.amount, id, !!input.force);
+        if (ref.error) return fail(ref.error, ref.status || 400, ref.warning ? { warning: ref.warning } : undefined);
+        reference = ref.reference;
+        if (typed && !reference) input = { ...input, note: [input.note, `Ref: ${typed}`].filter(Boolean).join(' · ') };
     }
     if (['cancelled', 'no_show'].includes(booking.status) && input.amount > 0) {
         return fail('This booking is cancelled. Restore it (or make a new booking) before taking money for it.', 409);
@@ -421,6 +506,10 @@ export async function recordPayment(supabase: Db, id: string, input: PaymentInpu
 
     const { data: rows } = await supabase.from('booking_payments').select('amount, created_at').eq('booking_id', id);
     const already = (rows || []).reduce((t, r) => t + Number(r.amount), 0);
+    // a refund can never be more than the money still held for this booking (two refunds of one payment)
+    if (input.amount < 0 && already + input.amount < -1) {
+        return fail(`Only ₦${Math.max(0, Math.round(already)).toLocaleString('en-NG')} is held for this booking, so the refund cannot be ₦${Math.round(-input.amount).toLocaleString('en-NG')}.`, 409);
+    }
     if (!input.force && input.amount > 0) {
         const recentSame = (rows || []).some(r => Number(r.amount) === input.amount && Date.now() - new Date(r.created_at).getTime() < 10 * 60 * 1000);
         if (recentSame) return fail(`A payment of ₦${input.amount.toLocaleString('en-NG')} was already recorded on this booking in the last 10 minutes. Is this a second, separate payment?`, 409, { warning: 'duplicate' });
@@ -489,9 +578,11 @@ async function ledgerSum(supabase: Db, id: string) {
     return (data || []).reduce((s, p) => s + Number(p.amount), 0);
 }
 
-export async function deletePayment(supabase: Db, bookingId: string, paymentId: string, actorId?: string): Promise<OpsResult<{ success: true }>> {
+export async function deletePayment(supabase: Db, bookingId: string, paymentId: string, actorId?: string, role?: string): Promise<OpsResult<{ success: true }>> {
     const { data: row } = await supabase.from('booking_payments').select('*').eq('id', paymentId).eq('booking_id', bookingId).maybeSingle();
     if (!row) return fail('Payment not found', 404);
+    // lines the system wrote itself (Paystack) and refunds are only taken off by an admin (A2-06)
+    if (role !== 'admin' && (row.method === 'Paystack' || Number(row.amount) < 0)) return fail('Only an admin can remove an online payment or a refund.', 403);
     const { error } = await supabase
         .from('booking_payments')
         .delete()

@@ -146,7 +146,7 @@ export default function BookingSheet({ bookingId, role, today, onClose, onChange
     const closed = ['completed', 'cancelled', 'no_show', 'expired'].includes(b.status);
     // a transfer lock that ran out can still take the money: the server checks the room is still free
     const lapsedLock = b.status === 'expired' || (b.status === 'pending' && !!b.expires_at && new Date(b.expires_at).getTime() < serverNow());
-    const canRefund = role === 'admin' || role === 'customer_rep';
+    const canRefund = role === 'admin';   // refunds are decided by an admin (audit 9 Dec)
     const overpaid = Number(data.paid) - Number(b.total_amount);
     const isTransferPay = /transfer|moniepoint|pos/i.test(pay.method);
     const stayNights = Math.max(Number(stay.nights) || 0, 0);
@@ -308,7 +308,7 @@ export default function BookingSheet({ bookingId, role, today, onClose, onChange
                             onChange={m => { payRequest.current = ''; setPay({ ...pay, method: m }); }} />
                     </Field>
                     {(isTransferPay || pay.method === 'Refund') && (
-                        <Field label="Reference (optional)" hint={isTransferPay ? 'From the bank alert or POS slip, if you have it. It stops the same payment being recorded twice.' : undefined}>
+                        <Field label={/transfer/i.test(pay.method) ? 'Transfer reference (needed)' : 'Reference (optional)'} hint={isTransferPay ? 'The session ID from the bank alert or receipt. It stops one transfer being used for two bookings.' : undefined}>
                             <input className={inputCls} value={pay.reference} onChange={e => { payRequest.current = ''; setPay({ ...pay, reference: e.target.value }); }} autoComplete="off" />
                         </Field>
                     )}
@@ -401,12 +401,13 @@ export default function BookingSheet({ bookingId, role, today, onClose, onChange
                 </div>
             )}
 
-            {!closed && (
+            {/* a guest in the room is checked out, not cancelled (only an admin can undo a wrong check-in) */}
+            {!closed && (b.status !== 'checked_in' || role === 'admin') && (
                 <>
                     <Row onClick={() => toggle('more')} icon={<Ban size={18} />} label="No show / cancel" open={panel === 'more'} />
                     {panel === 'more' && (
                         <div className="space-y-2">
-                            {b.status !== 'checked_in' && (
+                            {['confirmed', 'paid'].includes(b.status) && b.check_in <= today && (
                                 <BigButton tone="secondary" busy={busy} icon={<UserX size={18} />}
                                     onClick={() => { if (confirm(`Mark ${b.guest_name} as a no-show? The unit becomes free again.`)) patch({ status: 'no_show' }); }}>
                                     Mark as no show

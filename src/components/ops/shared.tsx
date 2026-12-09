@@ -38,6 +38,7 @@ export interface OpsToday {
     bookings: OpsBooking[]; blocks: OpsBlock[]; held: OpsHeld[];
     lapsed?: OpsBooking[];      // transfer locks that ran out in the last hour (money may still come)
     refundsDue?: OpsBooking[] | null;  // more received than the stay costs (cancelled count as ₦0); null = could not load
+    clashes?: { key: string; kind: 'two_guests' | 'not_held'; text: string; bookingIds: string[] }[];
     serverNow?: number;
     me?: string;
     caretakers?: { id: string; name: string }[];

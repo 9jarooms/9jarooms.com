@@ -4,6 +4,7 @@ import { lagosToday } from '@/lib/booking/hold';
 import { requireOps } from '@/lib/auth/require-ops';
 import { paidByBooking } from '@/lib/booking/crm-ops';
 import { operatedInventory } from '@/lib/booking/occupancy';
+import { findClashes, clashText } from '@/lib/booking/conflicts';
 
 // Everything the Today / Units screens need for one property in a single
 // call: the properties this user may operate, the property's units and
@@ -111,6 +112,10 @@ export async function GET(request: NextRequest) {
         .lt('expires_at', new Date().toISOString())
         .gt('expires_at', new Date(Date.now() - 60 * 60 * 1000).toISOString())
         .not('created_by', 'is', null);
+    // double bookings in the next 30 days, worked out alongside everything else (audit 9 Dec)
+    const clashesP = findClashes(supabase, propertyIds, 30)
+        .then(cs => cs.map(c => ({ key: c.key, kind: c.kind, text: clashText(c), bookingIds: c.bookings.map(b => b.id) })))
+        .catch(() => []);
     const [{ data: windowBookings }, { data: overdue }, { data: blocks }, { data: heldRaw }, { data: missed }, { data: lapsedRaw }] =
         await Promise.all([windowBookingsP, overdueP, blocksP, heldP, missedP, lapsedP]);
 
@@ -140,6 +145,8 @@ export async function GET(request: NextRequest) {
         held: held || [],
         lapsed: (lapsedRaw || []).map(b => ({ ...b, paid: 0 })),
         refundsDue: await refundsDue(supabase, propertyIds),
+        // double bookings and bookings not holding their room (audit 9 Dec): shown first on Today
+        clashes: await clashesP,
         serverNow: Date.now(),
         me: auth.user.id,
         caretakers: await caretakers(supabase),

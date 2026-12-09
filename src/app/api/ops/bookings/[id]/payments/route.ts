@@ -44,5 +44,5 @@ export async function DELETE(request: NextRequest, { params }: { params: Promise
     const paymentId = new URL(request.url).searchParams.get('paymentId');
     if (!paymentId) return NextResponse.json({ error: 'paymentId is required' }, { status: 400 });
 
-    return opsResponse(await deletePayment(auth.adminClient, id, paymentId, auth.user.id));
+    return opsResponse(await deletePayment(auth.adminClient, id, paymentId, auth.user.id, auth.role));
 }

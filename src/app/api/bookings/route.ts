@@ -7,7 +7,7 @@ import { findFreeUnits, priceRoomTypeStay, isBlockedSlot } from '@/lib/booking/r
 import { claimDates, releaseClaim, reclaim, holdExpiry, stayDates, lagosToday, overstayRooms, HOLD_MINUTES, MAX_LOCK_MINUTES, WEBSITE_HOLD_MINUTES } from '@/lib/booking/hold';
 import { notifyCaretakersHold } from '@/lib/booking/notify-caretakers';
 import { pushBooking, pushToAdmins, pushToUser } from '@/lib/push';
-import { audit } from '@/lib/booking/crm-ops';
+import { audit, checkTransferReference } from '@/lib/booking/crm-ops';
 
 const MAX_VIEWING_HOURS = 24;
 const MAX_OPEN_VIEWINGS = 5;   // per rep, so rooms cannot be tied up "for viewings"
@@ -281,15 +281,15 @@ export async function POST(request: NextRequest) {
         if (isInternalBooking && body.deposit && body.totalAmount != null && body.deposit.amount > body.totalAmount + 1) {
             return NextResponse.json({ error: 'The amount paid is more than the price of the stay. Check both.' }, { status: 400 });
         }
-        // the deposit reference is optional; only a real one (length + digits) is checked for repeats
-        if (body.deposit?.reference) {
-            // the same form the payments ledger keeps ("123-456" = "123456"), so a repeat is caught either way
-            const plain = body.deposit.reference.replace(/[^a-z0-9]/gi, '').toUpperCase();
-            body.deposit.reference = plain.length >= 6 && /\d/.test(plain) ? plain : null;
-        }
-        if (isInternalBooking && body.deposit?.reference) {
-            const { data: used } = await supabase.from('booking_payments').select('id').ilike('reference', body.deposit.reference.replace(/[%_\\]/g, c => '\\' + c)).maybeSingle();
-            if (used) return NextResponse.json({ error: `This transfer (reference ${body.deposit.reference}) was already recorded. One transfer can only be recorded once.` }, { status: 409 });
+        // a transfer deposit needs its reference, and one transfer pays one booking (audit 9 Dec, A2-03)
+        if (isInternalBooking && body.deposit) {
+            const ref = await checkTransferReference(supabase, body.deposit.method, body.deposit.reference, body.deposit.amount);
+            // an exact repeat is refused; a near match (same ending) is let through here, the ledger's
+            // unique reference index still stops the exact same transfer twice
+            if (ref.error && !ref.warning) return NextResponse.json({ error: ref.error }, { status: ref.status || 400 });
+            body.deposit.reference = ref.reference;
+        } else if (body.deposit) {
+            body.deposit.reference = null;
         }
         if (!isInternalBooking) {
             if (checkIn < lagosToday()) return NextResponse.json({ error: 'Check-in date is in the past' }, { status: 400 });

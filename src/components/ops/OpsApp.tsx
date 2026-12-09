@@ -1,7 +1,7 @@
 'use client';
 
 import { Children, useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
-import { Plus, RefreshCw, Search, ChevronRight, Pencil, EyeOff, ImageOff } from 'lucide-react';
+import { Plus, RefreshCw, Search, ChevronRight, Pencil, EyeOff, ImageOff, AlertTriangle, DoorOpen } from 'lucide-react';
 import {
     BookingCard, KindPill, isoToday, fmtDay, naira, balanceOf, owes, shiftIso, cacheGet, fetchCached,
     unitLabel, groupAllUnits, unitPrice, relDayLower,
@@ -248,6 +248,31 @@ export default function OpsApp({ initialTab = 'today', bottomBar = false }: { in
 
             {data && tab === 'today' && (
                 <div className="space-y-6">
+                    {/* double bookings come first: sort them before anyone arrives (audit 9 Dec) */}
+                    {(data.clashes || []).length > 0 && (
+                        <div className="rounded-2xl border-2 border-red-300 bg-red-50 p-4 space-y-3">
+                            <p className="font-semibold text-[15px] text-red-800 flex items-center gap-2"><AlertTriangle size={18} /> Double booking: sort this out now</p>
+                            {data.clashes!.map(c => (
+                                <div key={c.key} className="space-y-2">
+                                    <p className="text-[13.5px] text-red-900">{c.text}</p>
+                                    <div className="flex flex-wrap gap-2">
+                                        {c.bookingIds.map((id, i) => (
+                                            <button key={id} type="button" onClick={() => setOpenBooking(id)}
+                                                className="h-9 px-3 rounded-full bg-white border border-red-200 text-[12.5px] font-semibold text-red-800">Open booking {c.bookingIds.length > 1 ? i + 1 : ''}</button>
+                                        ))}
+                                    </div>
+                                </div>
+                            ))}
+                            <p className="text-[12px] text-red-700">Who keeps the room: the guest already inside, otherwise whoever confirmed and paid first. Move the other guest to an identical room (Find), or upgrade or refund them. Call them before they travel.</p>
+                        </div>
+                    )}
+
+                    {/* a guest at the door with no booking: put them in the app before handing over a key */}
+                    <button type="button" onClick={() => setNewBooking({ mode: 'booking', date: today, nights: 1 })}
+                        className="w-full h-14 rounded-2xl bg-gray-900 text-white text-[16px] font-semibold flex items-center justify-center gap-2 shadow-sm btn-press">
+                        <DoorOpen size={20} /> Walk-in: guest is here now
+                    </button>
+                    <p className="-mt-4 text-[12px] text-gray-500 text-center">No key without a booking in the app. It stops the room being sold twice.</p>
                     <div className="grid grid-cols-4 gap-2">
                         {[
                             { label: 'Free tonight', value: freeTonight, accent: true, go: 'units' as Tab },

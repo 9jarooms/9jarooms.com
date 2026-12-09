@@ -322,6 +322,7 @@ export default function RoomGroups() {
             )}
             {grouping && selProp && (
                 <GroupSheet prop={selProp} units={selProp.units.filter(u => sel.has(u.id))} groups={groupsOf(selProp)}
+                    others={data.filter(p => p.id !== selProp.id).map(p => ({ ...p, groups: groupsOf(p) }))}
                     onClose={() => setGrouping(false)}
                     onDone={() => { setGrouping(false); setSel(new Set()); load(); }} />
             )}
@@ -346,17 +347,41 @@ function UnitChip({ u, on, onTap }: { u: Unit; on: boolean; onTap: () => void })
     );
 }
 
-function GroupSheet({ prop, units, groups, onClose, onDone }: {
-    prop: Prop; units: Unit[]; groups: (Group & { units: Unit[] })[]; onClose: () => void; onDone: () => void;
+function GroupSheet({ prop, units, groups, others, onClose, onDone }: {
+    prop: Prop; units: Unit[]; groups: (Group & { units: Unit[] })[];
+    others: (Omit<Prop, 'groups'> & { groups: (Group & { units: Unit[] })[] })[]; onClose: () => void; onDone: () => void;
 }) {
-    const [mode, setMode] = useState<'new' | 'existing'>(groups.length ? 'existing' : 'new');
+    const [mode, setMode] = useState<'new' | 'existing' | 'move'>(groups.length ? 'existing' : 'new');
+    // move to another building: the same rooms (same calendar and guests), into a group there
+    const [toProp, setToProp] = useState('');
+    const [toGroup, setToGroup] = useState('');   // '' = new group
+    const [priceOk, setPriceOk] = useState<string | null>(null);   // the price-change warning the person confirmed
+    const dest = others.find(o => o.id === toProp) || null;
     const [target, setTarget] = useState(groups[0]?.id || '');
     const [name, setName] = useState(units.length === 1 ? units[0].code : '');
     const [price, setPrice] = useState(units[0]?.price != null ? String(units[0].price) : '');
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState<string | null>(null);
 
+    const move = async () => {
+        if (!dest) { setError('Pick the building'); return; }
+        setBusy(true); setError(null);
+        const body: Record<string, unknown> = { unitIds: units.map(u => u.id), toPropertyId: dest.id, confirmPrice: !!priceOk };
+        if (toGroup) body.roomTypeId = toGroup;
+        else { body.name = name.trim(); body.pricePerNight = Number(price); }
+        try {
+            const res = await fetch('/api/crm/rooms/move', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+            const json = await res.json();
+            if (!res.ok) {
+                if (json.warning === 'price') { setPriceOk(json.error); return; }
+                throw new Error(json.error || 'Could not move the rooms');
+            }
+            onDone();
+        } catch (e: any) { setError(e?.message || 'Could not move the rooms'); } finally { setBusy(false); }
+    };
+
     const save = async () => {
+        if (mode === 'move') return move();
         setBusy(true); setError(null);
         const body: Record<string, unknown> = { propertyId: prop.id, unitIds: units.map(u => u.id) };
         if (mode === 'existing') body.roomTypeId = target;
@@ -372,10 +397,38 @@ function GroupSheet({ prop, units, groups, onClose, onDone }: {
     return (
         <Sheet title={`Group ${units.length} room${units.length === 1 ? '' : 's'}`} subtitle={units.map(u => u.code).join(', ')} onClose={onClose}>
             {error && <p className="text-[13px] text-red-600 bg-red-50 rounded-xl px-3 py-2">{error}</p>}
-            {groups.length > 0 && (
-                <Chips options={[{ value: 'existing', label: 'Add to a group' }, { value: 'new', label: 'New group' }]} value={mode} onChange={v => setMode(v as 'new' | 'existing')} />
-            )}
-            {mode === 'existing' ? (
+            <Chips options={[...(groups.length ? [{ value: 'existing', label: 'Add to a group' }] : []), { value: 'new', label: 'New group' },
+                ...(others.length ? [{ value: 'move', label: 'Move to another building' }] : [])]}
+                value={mode} onChange={v => { setMode(v as 'new' | 'existing' | 'move'); setPriceOk(null); setError(null); }} />
+            {mode === 'move' ? (
+                <>
+                    <p className="text-[12.5px] text-gray-600 bg-gray-50 rounded-xl px-3 py-2">
+                        The same rooms move, with their calendar and guests. Current and upcoming guests then get the new building&apos;s address.
+                        Use this when a room was listed under the wrong building. Do not add the room again in the new building.
+                    </p>
+                    <Field label="Move to building">
+                        <select className={inputCls} value={toProp} onChange={e => { setToProp(e.target.value); setToGroup(''); setPriceOk(null); }}>
+                            <option value="">Choose the building…</option>
+                            {others.map(o => <option key={o.id} value={o.id}>{o.name}{o.area ? ` · ${o.area}` : ''}</option>)}
+                        </select>
+                    </Field>
+                    {dest && (
+                        <Field label="Group in that building">
+                            <select className={inputCls} value={toGroup} onChange={e => { setToGroup(e.target.value); setPriceOk(null); }}>
+                                <option value="">New group…</option>
+                                {dest.groups.map(g => <option key={g.id} value={g.id}>{g.name} · {naira(g.price)}/night · {g.units.length} rooms</option>)}
+                            </select>
+                        </Field>
+                    )}
+                    {dest && !toGroup && (
+                        <div className="grid grid-cols-2 gap-2">
+                            <Field label="Group name"><input className={inputCls} value={name} onChange={e => { setName(e.target.value); setPriceOk(null); }} placeholder="Studio" /></Field>
+                            <Field label="Price (₦)"><input type="number" inputMode="numeric" min={0} className={inputCls} value={price} onChange={e => { setPrice(e.target.value); setPriceOk(null); }} /></Field>
+                        </div>
+                    )}
+                    {priceOk && <p className="text-[13px] text-amber-900 bg-amber-50 border border-amber-300 rounded-xl px-3 py-2"><b>Price change:</b> {priceOk} Tap Move again to confirm.</p>}
+                </>
+            ) : mode === 'existing' ? (
                 <Field label="Group" hint="The rooms take this group's price and photos.">
                     <select className={inputCls} value={target} onChange={e => setTarget(e.target.value)}>
                         {groups.map(g => <option key={g.id} value={g.id}>{g.name} · {naira(g.price)}/night · {g.units.length} rooms</option>)}
@@ -392,8 +445,10 @@ function GroupSheet({ prop, units, groups, onClose, onDone }: {
                     <p className="text-[12.5px] text-gray-500 -mt-1">After grouping, tap <b>Photos & price</b> on the group to add its photos and switch it on the website.</p>
                 </>
             )}
-            <BigButton onClick={save} busy={busy} disabled={mode === 'new' ? !name.trim() || !(Number(price) > 0) : !target} icon={<Layers size={18} />}>
-                Group {units.length} room{units.length === 1 ? '' : 's'}
+            <BigButton onClick={save} busy={busy}
+                disabled={mode === 'move' ? !dest || (!toGroup && (!name.trim() || !(Number(price) > 0))) : mode === 'new' ? !name.trim() || !(Number(price) > 0) : !target}
+                icon={<Layers size={18} />}>
+                {mode === 'move' ? `Move ${units.length} room${units.length === 1 ? '' : 's'}${dest ? ` to ${dest.name}` : ''}` : `Group ${units.length} room${units.length === 1 ? '' : 's'}`}
             </BigButton>
         </Sheet>
     );

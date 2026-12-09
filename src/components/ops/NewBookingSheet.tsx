@@ -320,7 +320,7 @@ export default function NewBookingSheet({ data, preset, onClose, onCreated, onRe
                     <p className="font-bold flex items-center gap-1.5"><Lock size={15} /> {lapsed ? `The lock ended at ${until}` : `Nobody else can book it until ${until}`}</p>
                     <p>{lapsed
                         ? 'The money can still be recorded: the app checks the room is still free first. If someone else took it, it tells you.'
-                        : `Send ${guestName.trim()} the message with the account number. When you see the money in the account, check the amount and tap Payment received. Adding the reference or a receipt photo is optional.`}</p>
+                        : `Send ${guestName.trim()} the message with the account number. When you see the money in the account, check the amount and tap Payment received. Type the transfer reference from the bank alert; a receipt photo is optional.`}</p>
                 </div>
                 {!account && <p className="text-[13px] text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2">No bank account is set yet, so the message does not include one. An admin can add it in Settings → Bank account for transfers.</p>}
                 <BigButton onClick={() => openWhatsApp(lockMessage, phone)} icon={<Share2 size={18} />} className="!bg-[#25D366]">
@@ -334,7 +334,7 @@ export default function NewBookingSheet({ data, preset, onClose, onCreated, onRe
                     <Field label="Amount received (₦)">
                         <input type="number" inputMode="numeric" min={0} className={inputCls} value={paidAmount} onChange={e => { payAttempt.current = ''; setPaidAmount(e.target.value); }} />
                     </Field>
-                    <Field label="Reference (optional)">
+                    <Field label={/transfer/i.test(lockMethod) ? 'Transfer reference (needed)' : 'Reference (optional)'}>
                         <input className={inputCls} value={transferRef} onChange={e => { payAttempt.current = ''; setTransferRef(e.target.value); }} placeholder="from the bank alert" autoComplete="off" />
                     </Field>
                 </div>
@@ -473,7 +473,7 @@ export default function NewBookingSheet({ data, preset, onClose, onCreated, onRe
                         </Field>
                     )}
                     {deposit > 0 && isTransferMethod && (
-                        <Field label="Reference (optional)" hint="From the bank alert or POS slip, if you have it.">
+                        <Field label={/transfer/i.test(payMethod) ? 'Transfer reference (needed)' : 'Reference (optional)'} hint="The session ID from the bank alert or receipt. It stops one transfer being used for two bookings.">
                             <input className={inputCls} value={depositRef} onChange={e => setDepositRef(e.target.value)} autoComplete="off" />
                         </Field>
                     )}

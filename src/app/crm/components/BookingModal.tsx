@@ -176,7 +176,16 @@ export default function BookingModal({ bookingId, onClose, onChanged }: Props) {
         <button
             key={status}
             disabled={busy || b.status === status}
-            onClick={() => patch({ status })}
+            onClick={() => {
+                // one click no longer changes a stay: say what will happen first (audit 9 Dec, B2-02)
+                const ask: Record<string, string> = {
+                    cancelled: `Cancel this booking for ${b.guest_name}? Its nights from tonight go back on sale.`,
+                    no_show: `Mark ${b.guest_name} as a no-show? The room goes back on sale from tonight.`,
+                    completed: `Check out ${b.guest_name}? Any nights left go back on sale from tonight.`,
+                };
+                if (ask[status] && !confirm(ask[status])) return;
+                patch({ status });
+            }}
             className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-opacity disabled:opacity-40 ${cls}`}
         >
             {label}
@@ -368,7 +377,7 @@ export default function BookingModal({ bookingId, onClose, onChanged }: Props) {
                                 {PAY_METHODS.map(m => <option key={m}>{m}</option>)}
                             </select>
                             {/transfer|moniepoint|pos|refund/i.test(payMethod) && (
-                                <input placeholder="Reference (optional)" value={payRef} onChange={e => { payAttempt.current = ''; setPayRef(e.target.value); }}
+                                <input placeholder={/transfer/i.test(payMethod) ? 'Transfer reference (needed)' : 'Reference (optional)'} value={payRef} onChange={e => { payAttempt.current = ''; setPayRef(e.target.value); }}
                                     className="flex-1 min-w-[140px] border border-stone-300 rounded-md px-2.5 py-2 text-sm" />
                             )}
                             <ReceiptPicker bookingId={bookingId} receipt={payReceipt} onChange={r => { payAttempt.current = ''; setPayReceipt(r); }} />

@@ -33,6 +33,8 @@ export default function NewGroupSheet({ props, initialPropId, onClose, onDone }:
     const [images, setImages] = useState<string[]>([]);
     const [visible, setVisible] = useState(true);
     const [okReprice, setOkReprice] = useState(false);
+    // room numbers that already exist in ANOTHER building: the same rooms (move them) or different ones?
+    const [elsewhereChoice, setElsewhereChoice] = useState<'move' | 'new' | null>(null);
     const [busy, setBusy] = useState(false);
     const [step, setStep] = useState<string | null>(null);
     const [error, setError] = useState<string | null>(null);
@@ -42,14 +44,25 @@ export default function NewGroupSheet({ props, initialPropId, onClose, onDone }:
     const p = Number(price);
     const codes = useMemo(() => parseCodes(codesText), [codesText]);
     const plan = useMemo(() => {
-        if (!prop) return { existing: [] as Unit[], fresh: [] as string[], repriced: [] as Unit[] };
+        type Away = { code: string; unit: Unit; from: Prop };
+        if (!prop) return { existing: [] as Unit[], fresh: [] as string[], repriced: [] as Unit[], away: [] as Away[], unclear: [] as string[] };
         const byCode = new Map(prop.units.map(u => [norm(u.code), u] as const));
         const existing = codes.map(c => byCode.get(c)).filter((u): u is Unit => !!u);
-        const fresh = codes.filter(c => !byCode.has(c));
-        const priceOf = (u: Unit) => u.price ?? prop.groups.find(g => g.id === u.typeId)?.price ?? null;
-        const repriced = p > 0 ? existing.filter(u => priceOf(u) != null && priceOf(u) !== p) : [];
-        return { existing, fresh, repriced };
-    }, [prop, codes, p]);
+        const notHere = codes.filter(c => !byCode.has(c));
+        // the same number in another building is probably the same door listed in the wrong place
+        const away: Away[] = [], unclear: string[] = [], fresh: string[] = [];
+        for (const c of notHere) {
+            const hits = props.filter(x => x.id !== prop.id).flatMap(x => x.units.filter(u => norm(u.code) === c).map(u => ({ code: c, unit: u, from: x })));
+            if (hits.length === 1) away.push(hits[0]); else if (hits.length > 1) unclear.push(c); else fresh.push(c);
+        }
+        const priceIn = (x: Prop, u: Unit) => u.price ?? x.groups.find(g => g.id === u.typeId)?.price ?? null;
+        const repriced = p > 0 ? [
+            ...existing.filter(u => priceIn(prop, u) != null && priceIn(prop, u) !== p),
+            ...(elsewhereChoice === 'move' ? away.filter(a => priceIn(a.from, a.unit) != null && priceIn(a.from, a.unit) !== p).map(a => ({ ...a.unit, price: priceIn(a.from, a.unit) })) : []),
+        ] : [];
+        // "different rooms": every number found elsewhere (once or in several buildings) is added as new here
+        return { existing, fresh: elsewhereChoice === 'new' ? [...fresh, ...away.map(a => a.code), ...unclear] : fresh, repriced, away, unclear };
+    }, [prop, props, codes, p, elsewhereChoice]);
     const groupOf = (u: Unit) => prop?.groups.find(g => g.id === u.typeId)?.name;
     const sameNameElsewhere = name.trim()
         ? props.filter(x => x.id !== pid && x.groups.some(g => g.name.trim().toLowerCase() === name.trim().toLowerCase()))
@@ -69,6 +82,8 @@ export default function NewGroupSheet({ props, initialPropId, onClose, onDone }:
         if (!(p > 0)) return setError('Enter the price per night');
         if (codes.length === 0) return setError('Type the room numbers in this group');
         if (codes.length > 50) return setError('At most 50 rooms at a time');
+        if (plan.unclear.length && elsewhereChoice !== 'new') return setError(`${plan.unclear.join(', ')} exists in more than one other building. Move it from the Rooms screen (select it, Group, Move to another building), then take it out of this list.`);
+        if ((plan.away.length || plan.unclear.length) && !elsewhereChoice) return setError('Some room numbers already exist in another building. Say whether they are the same rooms (move them) or different rooms.');
         if (plan.repriced.length && !okReprice) return setError('Some rooms are at a different price now. Tick the box to confirm the change, or take them out of the list.');
         setBusy(true);
         try {
@@ -77,6 +92,21 @@ export default function NewGroupSheet({ props, initialPropId, onClose, onDone }:
                 setStep('Grouping the rooms that are already here…');
                 const r = await post('/api/crm/room-types/group', 'POST', { propertyId: prop.id, unitIds: plan.existing.map(u => u.id), name: name.trim(), pricePerNight: p });
                 typeId = r.roomTypeId;
+            }
+            // the same rooms from other buildings: moved, with their calendar and guests (one call per building)
+            const moves = elsewhereChoice === 'move'
+                ? [...new Set(plan.away.map(a => a.from.id))].map(fid => ({ from: plan.away.find(a => a.from.id === fid)!.from, ids: plan.away.filter(a => a.from.id === fid).map(a => a.unit.id) }))
+                : [];
+            const moveBatch = async (m: { from: Prop; ids: string[] }) => {
+                setStep(`Moving ${m.ids.length} room${m.ids.length === 1 ? '' : 's'} from ${m.from.name}…`);
+                return post('/api/crm/rooms/move', 'POST', typeId
+                    ? { unitIds: m.ids, toPropertyId: prop.id, roomTypeId: typeId, confirmPrice: okReprice }
+                    : { unitIds: m.ids, toPropertyId: prop.id, name: name.trim(), pricePerNight: p, confirmPrice: okReprice });
+            };
+            let pending = moves;
+            if (!typeId && pending.length) {
+                typeId = (await moveBatch(pending[0])).roomTypeId;
+                pending = pending.slice(1);
             }
             let rest = plan.fresh;
             if (!typeId && rest.length) {
@@ -91,6 +121,7 @@ export default function NewGroupSheet({ props, initialPropId, onClose, onDone }:
             }
             // keep it off the website until every step is done (the routes create groups switched on)
             await post('/api/crm/room-types', 'PATCH', { roomTypeId: typeId, isActive: false });
+            for (const m of pending) await moveBatch(m);
             if (rest.length) {
                 setStep(`Adding ${rest.length} new room${rest.length === 1 ? '' : 's'}…`);
                 await post('/api/crm/rooms', 'POST', { propertyId: prop.id, codes: rest, roomTypeId: typeId });
@@ -143,6 +174,20 @@ export default function NewGroupSheet({ props, initialPropId, onClose, onDone }:
                         )}
                         {plan.fresh.length > 0 && <p className="text-gray-700"><b>New rooms</b> (will be added to {prop.name}): {plan.fresh.join(', ')}</p>}
                     </div>
+                )}
+                {prop && (plan.away.length > 0 || plan.unclear.length > 0) && (
+                    <div className="mt-2 rounded-xl border-2 border-amber-300 bg-amber-50 p-3 text-[13px] text-amber-900 space-y-2">
+                        <p><AlertTriangle size={14} className="inline -mt-0.5 mr-1" /><b>Already in another building:</b> {[...plan.away.map(a => `${a.code} (${a.from.name})`), ...plan.unclear.map(c => `${c} (several buildings)`)].join(', ')}. Are these the same rooms?</p>
+                        <div className="flex flex-col gap-1.5">
+                            <label className="flex items-start gap-2"><input type="radio" name="away" className="mt-0.5" checked={elsewhereChoice === 'move'} onChange={() => { setElsewhereChoice('move'); setOkReprice(false); }} />
+                                <span><b>Same rooms: move them to {prop.name}.</b> Their calendar and guests come too, and upcoming guests get this building&apos;s address.</span></label>
+                            <label className="flex items-start gap-2"><input type="radio" name="away" className="mt-0.5" checked={elsewhereChoice === 'new'} onChange={() => { setElsewhereChoice('new'); setOkReprice(false); }} />
+                                <span><b>Different rooms</b> that happen to have the same number: add them as new rooms.</span></label>
+                        </div>
+                    </div>
+                )}
+                {plan.unclear.length > 0 && elsewhereChoice === 'move' && (
+                    <p className="mt-2 text-[13px] text-red-700 bg-red-50 rounded-xl px-3 py-2">{plan.unclear.join(', ')} exists in more than one other building. Take it out of this list and move it from the Rooms screen.</p>
                 )}
                 {plan.repriced.length > 0 && (
                     <label className="mt-2 flex items-start gap-2 rounded-xl border border-amber-300 bg-amber-50 p-3 text-[13px] text-amber-900">

@@ -177,3 +177,17 @@ export async function overstayRooms(supabase: Db, roomIds?: string[]): Promise<S
     }
     return ids;
 }
+
+// Guests checked in to any of these rooms right now (other than one booking): whoever is in the room,
+// whatever their check-out date says. Covers whole-flat bookings through booking_rooms.
+export async function guestsInside(supabase: Db, roomIds: string[], exceptBookingId?: string): Promise<{ id: string; guest_name: string; room_id: string }[]> {
+    if (!roomIds.length) return [];
+    const { data: direct } = await supabase.from('bookings').select('id, guest_name, room_id').eq('status', 'checked_in').in('room_id', roomIds);
+    const { data: viaRooms } = await supabase.from('booking_rooms').select('room_id, booking:bookings!inner(id, guest_name, status)').in('room_id', roomIds).eq('booking.status', 'checked_in');
+    const out = new Map<string, { id: string; guest_name: string; room_id: string }>();
+    for (const b of direct || []) out.set(b.id, b as { id: string; guest_name: string; room_id: string });
+    for (const r of (viaRooms || []) as unknown as { room_id: string; booking: { id: string; guest_name: string; status: string } | null }[]) {
+        if (r.booking?.status === 'checked_in') out.set(r.booking.id, { id: r.booking.id, guest_name: r.booking.guest_name, room_id: r.room_id });
+    }
+    return [...out.values()].filter(b => b.id !== exceptBookingId);
+}

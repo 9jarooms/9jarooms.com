@@ -1,4 +1,5 @@
 import { createAdminClient } from '@/lib/supabase/server';
+import { requireAdmin } from '@/lib/auth/require-admin';
 import { MessageCircle } from 'lucide-react';
 
 export const dynamic = 'force-dynamic';
@@ -15,6 +16,17 @@ function waHref(phone: string) {
 
 // Guest CRM — aggregated from bookings, no manual data entry.
 export default async function GuestsPage() {
+    // the whole guest list (every phone and email at once) is for admins only (audit 9 Dec, A3-03).
+    // Staff still see a guest's details on that guest's own booking.
+    const auth = await requireAdmin();
+    if ('error' in auth) {
+        return (
+            <div className="max-w-xl mx-auto py-16 text-center text-stone-500">
+                <p className="font-semibold text-stone-800 mb-1">The guest list is for admins</p>
+                <p className="text-sm">Open a booking to see that guest&apos;s details.</p>
+            </div>
+        );
+    }
     const supabase = createAdminClient();
     const { data: bookings } = await supabase
         .from('bookings')

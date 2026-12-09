@@ -2,6 +2,9 @@ import { inngest } from '../client';
 import { createAdminClient } from '@/lib/supabase/server';
 import { verifyPayment } from '@/lib/paystack';
 import { confirmPaidBooking, announcePayment } from '@/lib/booking/payment-confirmed';
+import { findClashes, clashText } from '@/lib/booking/conflicts';
+import { audit } from '@/lib/booking/crm-ops';
+import { pushToAdmins } from '@/lib/push';
 
 // Cron: Expire unpaid bookings and holds once expires_at passes (HOLD_MINUTES)
 export const expirePendingBookings = (inngest as any).createFunction(
@@ -66,6 +69,32 @@ export const expirePendingBookings = (inngest as any).createFunction(
             const free = ids.filter((id: string) => !withMoney.has(id));
             if (free.length) await supabase.from('availability').delete().in('booking_id', free);
             return free.length;
+        });
+
+        // Double-booking watch (audit 9 Dec): two guests on one room-night, or a booking whose nights are
+        // not held in the calendar. Admins are told once per problem per day; Today shows them all.
+        await step.run('watch-double-bookings', async () => {
+          try {
+            const clashes = await findClashes(supabase);
+            if (!clashes.length) return 0;
+            const since = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+            const { data: seen } = await supabase.from('audit_log').select('detail').eq('action', 'clash_alert').gte('at', since).limit(2000);
+            const told = new Set((seen || []).map((r: any) => r.detail?.key));
+            const fresh = clashes.filter(c => !told.has(c.key));
+            if (!fresh.length) return 0;
+            // written before the push, so a retried run never sends the same alert twice
+            for (const c of fresh) await audit(supabase, null, c.bookings[0].id, 'clash_alert', { key: c.key, text: clashText(c) });
+            if (fresh.length <= 3) {
+                for (const c of fresh) await pushToAdmins(supabase, c.kind === 'two_guests' ? 'Double booking' : 'Booking not holding its room', clashText(c));
+            } else {
+                await pushToAdmins(supabase, `${fresh.length} booking problems`, `${clashText(fresh[0])}, and ${fresh.length - 1} more. Open Today to see them all.`);
+            }
+            return fresh.length;
+          } catch (e) {
+            // the watch must never stop holds from expiring
+            console.warn('[expire] double-booking watch failed', (e as Error)?.message);
+            return 0;
+          }
         });
 
         if (expiredBookings.length === 0) {
