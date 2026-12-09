@@ -64,9 +64,9 @@ export default function GroupClient({ group, others, fullNights, contactPhone, c
                 <nav className="text-[13px] text-gray-500 py-3"><Link href="/rooms" className="hover:text-gray-900">Rooms</Link> <span className="mx-1.5">›</span> <span className="text-gray-900">{group.title}</span></nav>
 
                 {!group.live && (
-                    <div className="mb-4 flex items-start gap-3 rounded-xl border-2 border-amber-400 bg-amber-100 px-4 py-3.5 text-amber-950">
-                        <span className="shrink-0 rounded-md bg-amber-400 px-2 py-0.5 text-[12px] font-extrabold uppercase tracking-wide text-black">Preview</span>
-                        <p className="text-[14.5px] font-semibold leading-snug">Not on the website yet. The team switches this group on once its rooms, photos and address are set.</p>
+                    <div className="mb-3 flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-amber-900">
+                        <span className="shrink-0 text-[13px] font-bold">Preview.</span>
+                        <p className="text-[13.5px] leading-snug">Not on the website yet. The team switches this group on once its rooms, photos and address are set.</p>
                     </div>
                 )}
 
@@ -79,8 +79,54 @@ export default function GroupClient({ group, others, fullNights, contactPhone, c
                         <p className="mt-2 text-[17px] text-gray-900"><b>₦{group.price.toLocaleString()}</b> <span className="text-gray-500">/ night</span></p>
                         {group.summary && <p className="mt-4 text-[15.5px] leading-relaxed text-gray-700">{group.summary}</p>}
 
+                        {/* SAME ROOM TYPE: every room in the group is the same; only small things differ */}
+                        <div className="mt-6 rounded-2xl border-2 border-green-600 bg-white p-5 shadow-sm">
+                            <div className="flex items-center gap-3">
+                                <span className="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-green-600 text-white"><Layers size={22} strokeWidth={2.3} /></span>
+                                <div>
+                                    <p className="text-[12px] font-bold uppercase tracking-[0.14em] text-green-700">One room type</p>
+                                    <p className="text-[20px] sm:text-[22px] font-bold leading-tight text-gray-900">Every room in this group is the same.</p>
+                                </div>
+                            </div>
+
+                            {group.images.length >= 3 && (
+                                <div className="mt-4 grid grid-cols-3 gap-2">
+                                    {group.images.slice(0, 3).map((src, i) => (
+                                        <div key={src} className="relative aspect-[3/4] overflow-hidden rounded-xl bg-gray-100">
+                                            {/* eslint-disable-next-line @next/next/no-img-element */}
+                                            <img src={src} alt={`${group.name}, room ${i + 1}`} className="h-full w-full object-cover" loading="lazy" />
+                                            <span className="absolute bottom-1.5 left-1.5 rounded-md bg-black/70 px-1.5 py-0.5 text-[11px] font-bold text-white">Room {i + 1}</span>
+                                        </div>
+                                    ))}
+                                </div>
+                            )}
+
+                            <div className="mt-4 grid gap-3 sm:grid-cols-2">
+                                <div className="rounded-xl bg-green-50 p-4">
+                                    <p className="text-[14.5px] font-bold text-green-900">Always the same</p>
+                                    <ul className="mt-2 space-y-1.5 text-[14.5px] text-gray-800">
+                                        {['The furniture and the bed', 'The finish and the colours', 'Everything included', 'The price'].map(x => (
+                                            <li key={x} className="flex items-center gap-2"><Check size={16} strokeWidth={3} className="shrink-0 text-green-600" /> {x}</li>
+                                        ))}
+                                    </ul>
+                                </div>
+                                <div className="rounded-xl bg-amber-50 p-4">
+                                    <p className="text-[14.5px] font-bold text-amber-900">May differ slightly</p>
+                                    <ul className="mt-2 space-y-1.5 text-[14.5px] text-gray-800">
+                                        {['The layout (where the bed or door is)', 'The floor or the view'].map(x => (
+                                            <li key={x} className="flex items-center gap-2"><span className="grid h-4 w-4 shrink-0 place-items-center text-[15px] font-bold leading-none text-amber-600">≈</span> {x}</li>
+                                        ))}
+                                    </ul>
+                                </div>
+                            </div>
+
+                            <p className="mt-4 text-[14.5px] leading-relaxed text-gray-700">
+                                You book the room type, and we give you a free room of that type. The photos show rooms from this group, so yours will look like them.
+                            </p>
+                        </div>
+
                         {/* Arrival promise: the guest's main worry, answered first */}
-                        <div className="mt-5 overflow-hidden rounded-2xl border-2 border-[#9BE870] bg-[#0c1a0e] text-white">
+                        <div className="mt-6 overflow-hidden rounded-2xl border-2 border-[#9BE870] bg-[#0c1a0e] text-white">
                             <div className="flex items-center gap-3 px-5 pt-5">
                                 <span className="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-[#9BE870] text-[#0c1a0e]"><ShieldCheck size={24} strokeWidth={2.4} /></span>
                                 <div>
@@ -100,20 +146,6 @@ export default function GroupClient({ group, others, fullNights, contactPhone, c
                                     </li>
                                 ))}
                             </ol>
-                        </div>
-
-                        {/* One room type */}
-                        <div className="mt-6 rounded-2xl border border-gray-200 bg-white p-5">
-                            <div className="flex items-start gap-3">
-                                <span className="mt-0.5 grid h-9 w-9 shrink-0 place-items-center rounded-full bg-green-50 text-green-700"><Layers size={18} /></span>
-                                <div>
-                                    <p className="font-semibold text-gray-900">One room type, same finish</p>
-                                    <p className="mt-1 text-[14.5px] leading-relaxed text-gray-600">
-                                        You are booking a room type, not one particular room. Every room in this group has the same furniture, the same finish and the same price.
-                                        The room you get may be laid out slightly differently from the photos.
-                                    </p>
-                                </div>
-                            </div>
                         </div>
 
                         {group.includes.length > 0 && (

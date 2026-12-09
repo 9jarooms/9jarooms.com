@@ -14,9 +14,7 @@ export default function GroupCard({ group }: { group: RoomGroup }) {
                         className="object-cover transition-transform duration-700 group-hover:scale-[1.04]" />
                 ) : null}
                 {!group.live && (
-                    <span className="absolute left-2.5 top-2.5 rounded-lg bg-amber-400 px-2.5 py-1 text-[12px] font-extrabold uppercase tracking-wide text-black shadow-md ring-2 ring-white/80">
-                        Preview · not live
-                    </span>
+                    <span className="absolute left-2.5 top-2.5 rounded-full bg-black/65 px-2 py-0.5 text-[10.5px] font-semibold text-white">Preview</span>
                 )}
                 <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/85 via-black/45 to-transparent p-3.5 sm:p-4 pt-20 text-white">
                     <p className="text-[12px] font-medium text-white/85 inline-flex items-center gap-1"><MapPin size={12} /> {group.area}, Abuja</p>
