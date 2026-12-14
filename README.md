@@ -2,7 +2,8 @@
 
 Booking and operations app for 9jaRooms shortlets in Abuja: public site (search, property pages, Paystack checkout), caretaker Today screen (`/dashboard`), CRM (`/crm`), WhatsApp bot (unused since Oct 2026).
 
-## Status (14 Dec 2026): LIVE at 2110fb5
+## Status (14 Dec 2026): LIVE at 698f553
+- **Search + map (live 14 Dec):** home page search = area + dates → `/rooms?area=&in=&out=` shows only room types free every night with the stay total (cached 60 s, rate limited); area chips; OpenStreetMap map with AREA circles (never the building) and drive times to the Central Area / Wuse 2 (`src/lib/areas.ts`); room pages pick up `?in&out` and show a "Where it is" map. Data fix pending: the C1 Patricia Etteh listing ("Studio in Wuye") has area "Garki", so it shows as "Studio Room (Wuye) in Garki".
 - **Website rooms pilot (deployed 14 Dec, not switched on):** console → Website rooms (tick list, sales-group message, booking-link maker). Website sells only ticked rooms once a list is saved; non-admin staff are refused on those rooms and shown the guest's link. Online booking is still OFF. To launch: addresses for Area 3, Area 2 - Oyo Street, Area 2 - Ikeja Close, Kaura → admin ticks + saves the 20 → one test payment → switch on.
 - **ST Studios split done 14 Dec:** Area 3 (ST 1A–11D, reused old listing a7235377), Area 2 - Oyo Street (ST1–ST13), R8 → Area 2 - Ikeja Close. Backup in `backups/st-split-20261214-104311.json`.
 - **Terms:** /terms shows the owner's promise (move if a same-type room is free; refund only if the guest leaves). Full terms (docs/BOOKING-TERMS-DRAFT.md) wait for the team; room-page promise lines still say "move you or refund you".
