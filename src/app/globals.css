@@ -349,3 +349,8 @@ button:not([disabled]).calendar-day-booked,
 .naira::before {
   content: '₦';
 }
+/* Area map (rooms search + room pages): labels on the circles and landmarks */
+.leaflet-tooltip.nr-map-area { background: rgba(255,255,255,.95); border: 0; border-radius: 999px; padding: 3px 9px; font: 600 12px/1.3 inherit; color: #0c1a0e; box-shadow: 0 1px 4px rgba(0,0,0,.18); cursor: pointer; }
+.leaflet-tooltip.nr-map-area::before, .leaflet-tooltip.nr-map-landmark::before { display: none; }
+.leaflet-tooltip.nr-map-landmark { background: #111827; color: #fff; border: 0; border-radius: 6px; padding: 2px 7px; font: 600 11px/1.3 inherit; box-shadow: none; }
+.leaflet-container { font-family: inherit; }

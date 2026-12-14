@@ -1,6 +1,7 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { Suspense, useEffect, useMemo, useState } from 'react';
+import { useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import { format } from 'date-fns';
 import { Check, MapPin, Phone, MessageCircle, ShieldCheck, Layers, Clock } from 'lucide-react';
@@ -9,6 +10,23 @@ import BookingCalendar from '@/components/BookingCalendar';
 import GroupCard from '@/components/GroupCard';
 import type { RoomGroup } from '@/lib/groups';
 import { CALENDAR_DAYS } from '@/lib/booking/limits';
+import AreaMapLazy from '@/components/AreaMapLazy';
+import { areaInfo, distanceLine } from '@/lib/areas';
+
+const day = (s: string) => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d); };
+const ISO = /^\d{4}-\d{2}-\d{2}$/;
+
+// Dates from a search (/rooms/<group>?in=&out=): picked as the page opens; the quote checks them
+// with the full rules (past, too long, too far ahead) and says so.
+function DatesFromSearch({ onDates }: { onDates: (a: Date, b: Date) => void }) {
+    const q = useSearchParams();
+    const ci = q.get('in') || '', co = q.get('out') || '';
+    useEffect(() => {
+        if (ISO.test(ci) && ISO.test(co) && co > ci) onDates(day(ci), day(co));
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [ci, co]);
+    return null;
+}
 
 const fmtTime = (t: string | null) => {
     if (!t) return null;
@@ -32,6 +50,7 @@ export default function GroupClient({ group, others, fullNights, contactPhone, c
 }) {
     const [checkIn, setCheckIn] = useState<Date | null>(null);
     const [checkOut, setCheckOut] = useState<Date | null>(null);
+    const where = areaInfo(group.area);
 
     // A night is shown as taken only when EVERY room of the group (in every building) is taken.
     const calendar = useMemo(() => {
@@ -73,6 +92,7 @@ export default function GroupClient({ group, others, fullNights, contactPhone, c
 
     return (
         <main className="page-enter min-h-[100dvh] bg-[#fafaf8] pt-[68px] pb-32 lg:pb-16">
+            <Suspense fallback={null}><DatesFromSearch onDates={(a, b) => { setCheckIn(a); setCheckOut(b); }} /></Suspense>
             <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-10">
                 <nav className="text-[13px] text-gray-500 py-3"><Link href="/rooms" className="hover:text-gray-900">Rooms</Link> <span className="mx-1.5">›</span> <span className="text-gray-900">{group.title}</span></nav>
 
@@ -169,6 +189,19 @@ export default function GroupClient({ group, others, fullNights, contactPhone, c
                                         <li key={x} className="flex items-center gap-2.5 text-[15px] text-gray-700"><Check size={16} className="text-green-600 shrink-0" /> {x}</li>
                                     ))}
                                 </ul>
+                            </div>
+                        )}
+
+                        {where && (
+                            <div className="mt-7">
+                                <h2 className="text-[17px] font-semibold text-gray-900">Where it is</h2>
+                                <p className="mt-1 text-[14.5px] text-gray-600">
+                                    {group.area}, Abuja: {[distanceLine(where), distanceLine(where, 'wuse2')].filter(Boolean).join(', ')} by car.
+                                </p>
+                                <div className="mt-3">
+                                    <AreaMapLazy areas={[{ key: group.area, name: where.name, at: where.at, radius: where.radius, label: group.area }]} selected={group.area} height={260} />
+                                </div>
+                                <p className="mt-2 text-[12px] text-gray-400">The circle shows the neighbourhood. We send the exact address as soon as you book.</p>
                             </div>
                         )}
 

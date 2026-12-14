@@ -27,7 +27,8 @@ export interface StayQuote {
 
 // Quote a room type (one building's group) for a stay. "available" means one room of the type is
 // free for every night: the same test the booking API uses before it takes the guest's money.
-export async function quoteRoomType(supabase: Db, roomTypeId: string, checkIn: string, checkOut: string): Promise<StayQuote | null> {
+export async function quoteRoomType(supabase: Db, roomTypeId: string, checkIn: string, checkOut: string,
+    web?: Set<string> | null): Promise<StayQuote | null> {
     const { data: type } = await supabase.from('room_types').select('id, property_id, price_per_night, is_active').eq('id', roomTypeId).maybeSingle();
     if (!type || type.is_active === false) return null;
     const { data: p } = await supabase.from('properties').select('id, is_active, is_deleted, discount_rules, minimum_stay, address').eq('id', type.property_id).maybeSingle();
@@ -37,7 +38,7 @@ export async function quoteRoomType(supabase: Db, roomTypeId: string, checkIn: s
     const nights = dates.length;
     const price = await priceRoomTypeStay(supabase, type, dates);
     const total = applyDiscount(price.total, nights, p.discount_rules);
-    const free = await findFreeUnits(supabase, type.id, dates, await websiteRoomIds(supabase));
+    const free = await findFreeUnits(supabase, type.id, dates, web !== undefined ? web : await websiteRoomIds(supabase));
     const base = { propertyId: p.id, roomTypeId: type.id, nights, perNight: price.perNight, subtotal: price.total, total, freeRooms: free.length, live: !!p.is_active };
 
     if (p.minimum_stay && nights < p.minimum_stay) return { ...base, available: false, reason: 'min_stay', message: `The minimum stay here is ${p.minimum_stay} nights.` };

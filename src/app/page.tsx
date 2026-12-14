@@ -2,7 +2,7 @@ import { createAdminClient } from '@/lib/supabase/admin';
 import Header from '@/components/Header';
 import Footer from '@/components/Footer';
 import PropertyCard from '@/components/PropertyCard';
-import HomeSearch from '@/components/HomeSearch';
+import StaySearch from '@/components/StaySearch';
 import GroupCard from '@/components/GroupCard';
 import { loadGroups } from '@/lib/groups';
 import Image from 'next/image';
@@ -89,7 +89,7 @@ export default async function HomePage() {
                             Hand-picked shortlets and serviced apartments across Abuja.
                         </p>
                         <div className="w-full max-w-xl">
-                            <HomeSearch />
+                            <StaySearch areas={[...new Set(groups.map(g => g.area))]} />
                         </div>
                     </div>
 
