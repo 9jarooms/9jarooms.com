@@ -2,6 +2,28 @@
 
 Booking and operations app for 9jaRooms shortlets in Abuja: public site (search, property pages, Paystack checkout), caretaker Today screen (`/dashboard`), CRM (`/crm`), WhatsApp bot (unused since Oct 2026).
 
+## Status (14 Dec 2026): LIVE at 43fe70a
+- **Room groups:** "Choose your room" on the home page, plus `/rooms` and `/rooms/<group>`. There's one card per same-name, same-price group in an area, with the move-or-refund promise.
+- **Staff app:**
+  - + New group form;
+  - Move rooms to another building;
+  - Walk-in button;
+  - red "Double booking" card on Today.
+- **Batch 1 safety fixes** (audit 9 Dec, `docs/audit-2026-12-09/`):
+  - status rules (no-show only from check-in day; staff can't cancel a checked-in guest);
+  - the check-in double-booking guard;
+  - transfer reference is required, and duplicates are refused;
+  - refunds are admin-only;
+  - a double-booking watch runs every 5 minutes and alerts admins;
+  - the guest list is admin-only.
+- **Data still needs the staff** (`docs/STAFF-ROOM-SETUP.md`): the Garki, Wuye A4 and Wuse 2 listings are switched off, have no address, and their area is "Abuja". Only Kaura and the Wuye studio show today.
+- **Next (owner's yes needed):**
+  - Batch 2: hold limits, ledger-based "paid", guest form + consent, one price quote;
+  - Batch 3: policies;
+  - Batch 4: housekeeping;
+  - making the room move all-or-nothing needs a DB migration.
+- Deploy = push to `main` with GITHUB_TOKEN from `.env.local` (see the memory note `9jarooms-repo`).
+
 ## Status (24 Oct 2026)
 
 **Going live with website bookings.** Until now every booking came through WhatsApp and lived in caretakers' heads; the app's availability table was empty. The rule from here: **a room is never promised in chat, it is held in the app first.** Both channels (website and caretakers) claim nights in the same `availability` table, and the database settles ties.
