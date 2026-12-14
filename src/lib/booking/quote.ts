@@ -1,5 +1,6 @@
 import type { createAdminClient } from '@/lib/supabase/server';
 import { findFreeUnits, priceRoomTypeStay } from '@/lib/booking/room-types';
+import { websiteRoomIds } from '@/lib/booking/website-rooms';
 import { stayDates } from '@/lib/booking/hold';
 
 // ONE price for a stay, used by the booking API (what Paystack charges) and by the group and room
@@ -36,7 +37,7 @@ export async function quoteRoomType(supabase: Db, roomTypeId: string, checkIn: s
     const nights = dates.length;
     const price = await priceRoomTypeStay(supabase, type, dates);
     const total = applyDiscount(price.total, nights, p.discount_rules);
-    const free = await findFreeUnits(supabase, type.id, dates);
+    const free = await findFreeUnits(supabase, type.id, dates, await websiteRoomIds(supabase));
     const base = { propertyId: p.id, roomTypeId: type.id, nights, perNight: price.perNight, subtotal: price.total, total, freeRooms: free.length, live: !!p.is_active };
 
     if (p.minimum_stay && nights < p.minimum_stay) return { ...base, available: false, reason: 'min_stay', message: `The minimum stay here is ${p.minimum_stay} nights.` };

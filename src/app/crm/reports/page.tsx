@@ -1,5 +1,6 @@
 import { createAdminClient } from '@/lib/supabase/server';
 import ReportGenerator from './ReportGenerator';
+import { operatedProperties } from '@/lib/booking/occupancy';
 
 export const dynamic = 'force-dynamic';
 
@@ -19,12 +20,8 @@ export default async function ReportsPage() {
 
     const LIVE = ['confirmed', 'paid', 'checked_in', 'completed'];
 
-    const { data: activeProps } = await supabase
-        .from('properties')
-        .select('id, name, area')
-        .eq('is_deleted', false)
-        .eq('is_active', true)
-        .order('name');
+    // every building staff run, on the website or not
+    const activeProps = (await operatedProperties(supabase)).map(p => ({ id: p.id, name: p.name, area: p.area }));
 
     // Units per property, so the report generator can filter to a single unit.
     const { data: reportUnits } = await supabase

@@ -1,3 +1,5 @@
+import { websiteRoomIds } from '@/lib/booking/website-rooms';
+import { createAdminClient as createAdminClientForWeb } from '@/lib/supabase/admin';
 import { safeJsonLd } from '@/lib/safe-json';
 import { createServerClient } from '@/lib/supabase/server';
 import { notFound, redirect } from 'next/navigation';
@@ -94,6 +96,10 @@ export default async function PropertyPage({ params }: Props) {
         .select('*')
         .eq('property_id', id)
         .eq('is_active', true);
+    // website rooms (pilot): the website shows and sells only the ticked rooms (none ticked yet = all)
+    const webOnly = await websiteRoomIds(createAdminClientForWeb());
+    const trimmed = !!webOnly && (rooms || []).some((r: any) => !webOnly.has(r.id));
+    if (webOnly) rooms = (rooms || []).filter((r: any) => webOnly.has(r.id));
 
     // Get availability for all rooms (next 90 days), joining bookings to check expiration
     const roomIds = rooms?.map((r) => r.id) || [];
@@ -148,7 +154,8 @@ export default async function PropertyPage({ params }: Props) {
     {
         const b3 = property.whole_apartment_price ?? null;
         const b2 = property.two_bed_price ?? null;
-        if ((b3 != null || b2 != null) && rooms && rooms.length > 0) {
+        // a whole flat is sold only when every one of its rooms is a website room
+        if ((b3 != null || b2 != null) && rooms && rooms.length > 0 && !trimmed) {
             const units = groupDuplexes(
                 (rooms as any[]).map((r) => ({ id: r.id, unit_code: r.unit_code, price_per_night: r.price_per_night }))
             );
@@ -188,7 +195,7 @@ export default async function PropertyPage({ params }: Props) {
         }
 
         // The type IS the room, as far as the guest UI is concerned.
-        rooms = roomTypes.map((t: any) => ({
+        rooms = roomTypes.filter((t: any) => unitsByType.has(t.id)).map((t: any) => ({
             id: t.id,
             property_id: id,
             name: t.name,

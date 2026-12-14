@@ -2,6 +2,7 @@ import { Resend } from 'resend';
 import type { createAdminClient } from '@/lib/supabase/server';
 import { reclaim, releaseClaim, roomsOfBooking, stayDates } from '@/lib/booking/hold';
 import { findFreeUnits } from '@/lib/booking/room-types';
+import { websiteRoomIds } from '@/lib/booking/website-rooms';
 
 // Everything that must happen when Paystack says a booking is paid.
 // Called directly from the Paystack webhook and from /api/bookings/verify
@@ -143,7 +144,12 @@ export async function confirmPaidBooking(supabase: Db, input: {
             // the room went, but an identical room of the same type may be free: give them that one
             // instead (they booked the type, not the unit) rather than a refund
             if (booking.room_type_id && roomIds.length === 1) {
-                for (const u of await findFreeUnits(supabase, booking.room_type_id, dates)) {
+                // a website guest is moved only to another website room (staff rooms are the sales team's)
+                // and a staff booking never into one (those are sold only on the website)
+                const web = await websiteRoomIds(supabase);
+                const pool = (await findFreeUnits(supabase, booking.room_type_id, dates, booking.created_by ? null : web))
+                    .filter(u => !booking.created_by || !web?.has(u.id));
+                for (const u of pool) {
                     if ((await reclaim(supabase, booking.id, [u.id], dates, 'booked')).length === 0) { movedTo = u.id; break; }
                 }
             }

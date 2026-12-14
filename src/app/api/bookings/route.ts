@@ -4,6 +4,7 @@ import { initializePayment, generateReference } from '@/lib/paystack';
 import { z } from 'zod';
 import { computeOptions, groupDuplexes, freeDuplexes, type ApartmentLite, type RoomLite, type BookingOption } from '@/lib/booking/options';
 import { findFreeUnits, priceRoomTypeStay, isBlockedSlot } from '@/lib/booking/room-types';
+import { websiteRoomIds, isAdminUser, websiteOnlyRefusal } from '@/lib/booking/website-rooms';
 import { claimDates, releaseClaim, reclaim, holdExpiry, stayDates, lagosToday, overstayRooms, HOLD_MINUTES, MAX_LOCK_MINUTES, WEBSITE_HOLD_MINUTES } from '@/lib/booking/hold';
 import { notifyCaretakersHold } from '@/lib/booking/notify-caretakers';
 import { pushBooking, pushToAdmins, pushToUser } from '@/lib/push';
@@ -321,6 +322,19 @@ export async function POST(request: NextRequest) {
                 return NextResponse.json({ success: true, bookingId: same.id, ...first });
             }
         }
+        // WEBSITE ROOMS (pilot, 14 Dec): ticked rooms are sold only on the website. Staff get the guest's
+        // booking link instead; an admin may still book one (moving a guest, a real exception), and a
+        // maintenance block is never a sale.
+        const webOnly = await websiteRoomIds(supabase);
+        let maySell: boolean | null = null;
+        const staffMaySell = async () => (maySell ??= bookingSource === 'maintenance' || await isAdminUser(supabase, user?.id));
+        // the units a booking may be given: the website sells only website rooms; staff (not admins)
+        // never get one, whichever way the room is picked
+        const allowedUnits = async (): Promise<{ only: Set<string> | null; not: Set<string> | null }> =>
+            !isInternalBooking ? { only: webOnly, not: null } : webOnly && !(await staffMaySell()) ? { only: null, not: webOnly } : { only: null, not: null };
+        if (isInternalBooking && webOnly && mode === 'single' && roomId && webOnly.has(roomId) && !(await staffMaySell())) {
+            return NextResponse.json(await websiteOnlyRefusal(supabase, roomId, checkIn, checkOut), { status: 409 });
+        }
         if (isInternalBooking && body.deposit && !['Cash', 'Bank Transfer', 'Transfer', 'POS', 'Moniepoint', 'Other'].includes(body.deposit.method || '')) {
             return NextResponse.json({ error: 'Pick how it was paid' }, { status: 400 });
         }
@@ -454,7 +468,8 @@ export async function POST(request: NextRequest) {
                 return NextResponse.json({ error: 'Room type not found' }, { status: 404 });
             }
 
-            const candidates = await findFreeUnits(supabase, roomType.id, dates);
+            const pool = await allowedUnits();
+            const candidates = (await findFreeUnits(supabase, roomType.id, dates, pool.only)).filter(u => !pool.not?.has(u.id));
             if (candidates.length === 0) {
                 return NextResponse.json(
                     { error: 'This room is fully booked for the selected dates.' },
@@ -608,6 +623,14 @@ export async function POST(request: NextRequest) {
 
             const consumedRoomIds = [...option.roomIds, ...option.lockedRoomIds];
             const nightCount = dates.length;
+            // a whole flat takes every room in it: website rooms among them follow the website-room rule
+            const webRoom = webOnly ? consumedRoomIds.find(id => webOnly.has(id)) : undefined;
+            if (webOnly && !isInternalBooking && consumedRoomIds.some(id => !webOnly.has(id))) {
+                return NextResponse.json({ error: 'This flat is not available online. Message us and we will book you in.' }, { status: 404 });
+            }
+            if (isInternalBooking && webRoom && !(await staffMaySell())) {
+                return NextResponse.json(await websiteOnlyRefusal(supabase, webRoom, checkIn, checkOut), { status: 409 });
+            }
 
             // Validate minimum stay (same rule as single path).
             if (property.minimum_stay && nightCount < property.minimum_stay) {
@@ -801,13 +824,14 @@ export async function POST(request: NextRequest) {
         if (!room || room.is_active === false) return NextResponse.json({ error: 'That room is no longer in use. Refresh and pick another.' }, { status: 404 });
         if (room.property_id !== propertyId) return NextResponse.json({ error: 'That room is not in this property.' }, { status: 400 });
         // the public books a listing, never a cheaper unit behind it: a unit in a group pays the group's price
+        if (!isInternalBooking && webOnly && !webOnly.has(room.id)) return NextResponse.json({ error: 'That room is not available online.' }, { status: 404 });
         if (!isInternalBooking && !roomTypePricing && room.room_type_id) {
             const { data: group } = await supabase.from('room_types').select('id, price_per_night, is_active').eq('id', room.room_type_id).single();
             if (!group || group.is_active === false) return NextResponse.json({ error: 'That room is not available online.' }, { status: 404 });
             roomTypePricing = await priceRoomTypeStay(supabase, group, dates);
             resolvedRoomTypeId = group.id;
             // the same cap as booking the group itself: a unit id is no way round it (review of A1-01)
-            const free = await findFreeUnits(supabase, group.id, dates);
+            const free = await findFreeUnits(supabase, group.id, dates, webOnly);
             const open = await openWebsiteHolds(supabase, { roomTypeId: group.id }, checkIn, checkOut);
             webHoldCap = { scope: { roomTypeId: group.id }, allowed: Math.max(1, Math.floor((free.length + open) / 2)) };
             if (open >= webHoldCap.allowed) return NextResponse.json({ error: BUSY_MESSAGE }, { status: 429 });
@@ -947,7 +971,8 @@ export async function POST(request: NextRequest) {
         if (conflictDates.length > 0 && resolvedRoomTypeId) {
             // same room type, another unit: the guest does not care which identical room they get
             await releaseClaim(supabase, booking.id);
-            const others = (await findFreeUnits(supabase, resolvedRoomTypeId, dates)).filter(u => u.id !== roomId);
+            const pool = await allowedUnits();
+            const others = (await findFreeUnits(supabase, resolvedRoomTypeId, dates, pool.only)).filter(u => u.id !== roomId && !pool.not?.has(u.id));
             for (const u of others) {
                 const c = await reclaim(supabase, booking.id, [u.id], dates, availabilityStatus);
                 if (c.length === 0) {

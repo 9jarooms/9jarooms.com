@@ -46,7 +46,8 @@ export function isBlockedSlot(
 export async function getRoomTypeAvailability(
     supabase: AdminClient,
     propertyId: string,
-    dates: string[]
+    dates: string[],
+    only: Set<string> | null = null      // website rooms: the public calendar counts only these
 ): Promise<{
     roomTypes: RoomTypeRow[];
     units: UnitRow[];
@@ -62,7 +63,7 @@ export async function getRoomTypeAvailability(
         .eq('is_active', true)
         .order('sort_order');
 
-    const roomTypes = (typeRows || []) as RoomTypeRow[];
+    let roomTypes = (typeRows || []) as RoomTypeRow[];
     if (roomTypes.length === 0) {
         return { roomTypes: [], units: [], fullDatesByType: {}, freeCountByTypeDate: {} };
     }
@@ -74,7 +75,7 @@ export async function getRoomTypeAvailability(
         .in('room_type_id', typeIds)
         .eq('is_active', true);
 
-    const units = (unitRows || []) as UnitRow[];
+    const units = ((unitRows || []) as UnitRow[]).filter(u => !only || only.has(u.id));
     const unitIds = units.map(u => u.id);
     const unitsByType = new Map<string, UnitRow[]>();
     for (const u of units) {
@@ -82,6 +83,9 @@ export async function getRoomTypeAvailability(
         if (!unitsByType.has(u.room_type_id)) unitsByType.set(u.room_type_id, []);
         unitsByType.get(u.room_type_id)!.push(u);
     }
+
+    // website rooms: a type with none of them ticked is not offered on the website at all
+    if (only) roomTypes = roomTypes.filter(t => unitsByType.has(t.id));
 
     const blockedByUnit = new Map<string, Set<string>>();
     if (unitIds.length > 0 && dates.length > 0) {
@@ -131,7 +135,8 @@ export async function getRoomTypeAvailability(
 export async function findFreeUnits(
     supabase: AdminClient,
     roomTypeId: string,
-    dates: string[]
+    dates: string[],
+    only: Set<string> | null = null      // website sales: only the ticked website rooms
 ): Promise<UnitRow[]> {
     const { data: unitRows } = await supabase
         .from('rooms')
@@ -140,7 +145,7 @@ export async function findFreeUnits(
         .eq('is_active', true)
         .order('unit_code');
 
-    const units = (unitRows || []) as UnitRow[];
+    const units = ((unitRows || []) as UnitRow[]).filter(u => !only || only.has(u.id));
     if (units.length === 0) return [];
 
     const slots = await readAll((from, to) => supabase

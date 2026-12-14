@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { requireCrm } from '@/lib/auth/require-crm';
+import { operatedProperties } from '@/lib/booking/occupancy';
 
 const LIVE = ['confirmed', 'paid', 'checked_in', 'completed'];
 
@@ -18,11 +19,7 @@ export async function GET() {
     const daysInMonth = new Date(today.getFullYear(), today.getMonth() + 1, 0).getDate();
 
     const [{ data: properties }, { data: rooms }, { data: monthBookings }] = await Promise.all([
-        supabase.from('properties')
-            .select('id, name, area, is_active')
-            .eq('is_deleted', false)
-            .eq('is_active', true)
-            .order('name'),
+        operatedProperties(supabase).then(data => ({ data: data.map(p => ({ id: p.id, name: p.name, area: p.area, is_active: p.is_active })) })),
         supabase.from('rooms')
             .select('id, property_id, is_active')
             .eq('is_active', true),

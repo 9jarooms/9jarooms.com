@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { Sun, CalendarDays, List, Settings, Layers, ClipboardList, GraduationCap, Wallet, UserCircle, Activity } from 'lucide-react';
+import { Sun, CalendarDays, List, Settings, Layers, ClipboardList, GraduationCap, Wallet, UserCircle, Activity, Globe } from 'lucide-react';
 
 // The everyday console: what is happening, what to do today, where everyone is, the money.
 // Overview, Guests, Properties and Reports still exist (linked from Settings) but are out of the way.
@@ -13,6 +13,7 @@ const NAV = [
     { href: '/crm/reservations', label: 'Bookings', icon: List },
     { href: '/crm/occupancy', label: 'Daily log', icon: ClipboardList },
     { href: '/crm/rooms', label: 'Rooms & prices', icon: Layers },
+    { href: '/crm/website-rooms', label: 'Website rooms', icon: Globe },
     { href: '/crm/commission', label: 'Commission', icon: Wallet },
     { href: '/crm/settings', label: 'Settings', icon: Settings },
 ];

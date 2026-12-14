@@ -179,3 +179,37 @@ describe('reads past the 1,000-row cap (B1-07)', () => {
         await expect(readAll(async () => ({ data: null, error: { message: 'timeout' } }))).rejects.toThrow(/timeout/);
     });
 });
+
+describe('website rooms: the pilot list (14 Dec)', () => {
+    it('reads the saved list, and "no list" means every room as before', async () => {
+        const { websiteRoomIds, sellsOnline } = await import('./website-rooms');
+        const none = memoryDb({ site_settings: [] });
+        expect(await websiteRoomIds(none)).toBeNull();
+        expect(sellsOnline(null, 'r1')).toBe(true);
+        const some = memoryDb({ site_settings: [{ key: 'website_rooms', value: { roomIds: ['r1', 'r2'] } }] });
+        const only = await websiteRoomIds(some);
+        expect([...only!]).toEqual(['r1', 'r2']);
+        expect(sellsOnline(only, 'r3')).toBe(false);
+        const empty = memoryDb({ site_settings: [{ key: 'website_rooms', value: { roomIds: [] } }] });
+        expect((await websiteRoomIds(empty))!.size).toBe(0);   // a saved empty list sells nothing online
+    });
+    it('the website only hands out ticked rooms; staff screens still see every room', async () => {
+        const { findFreeUnits } = await import('./room-types');
+        const db = memoryDb({
+            rooms: [
+                { id: 'c1a', room_type_id: 't', unit_code: 'C1-A', is_active: true },
+                { id: 'c1b', room_type_id: 't', unit_code: 'C1-B', is_active: true },
+                { id: 'c1c', room_type_id: 't', unit_code: 'C1-C', is_active: true },
+            ],
+            availability: [],
+        });
+        (db as any).from = ((orig) => (t: string) => { const q = orig(t); q.order = () => q; q.range = () => q; return q; })((db as any).from.bind(db));
+        const dates = ['2030-01-01', '2030-01-02'];
+        expect((await findFreeUnits(db, 't', dates)).map(u => u.id)).toEqual(['c1a', 'c1b', 'c1c']);
+        expect((await findFreeUnits(db, 't', dates, new Set(['c1a', 'c1b']))).map(u => u.id)).toEqual(['c1a', 'c1b']);
+    });
+    it('a booking link opens the booking form with the dates filled in', async () => {
+        const { bookingLink } = await import('./website-rooms');
+        expect(bookingLink('p1', 't1', '2026-12-20', '2026-12-22')).toMatch(/\/property\/p1\?type=t1&in=2026-12-20&out=2026-12-22$/);
+    });
+});

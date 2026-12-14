@@ -4,6 +4,7 @@ import { createServerClient, createAdminClient } from '@/lib/supabase/server';
 import { isBlockedSlot } from '@/lib/booking/room-types';
 import type { RoomLite } from '@/lib/booking/options';
 import { getRoomTypeAvailability } from '@/lib/booking/room-types';
+import { websiteRoomIds } from '@/lib/booking/website-rooms';
 import { checkStayDates, MAX_RANGE_NIGHTS } from '@/lib/booking/limits';
 
 // A date range is checked before any list of nights is built: no huge ranges (audit 9 Dec, A1-02).
@@ -84,7 +85,7 @@ async function getRoomTypesAvailability(searchParams: URLSearchParams) {
         const dates = stayDates(from, to);
 
         const supabase = createAdminClient();
-        const { roomTypes, fullDatesByType } = await getRoomTypeAvailability(supabase, propertyId, dates);
+        const { roomTypes, fullDatesByType } = await getRoomTypeAvailability(supabase, propertyId, dates, await websiteRoomIds(supabase));
 
         return NextResponse.json({
             roomTypes: roomTypes.map(t => ({

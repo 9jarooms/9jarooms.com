@@ -5,6 +5,7 @@ import { audit, logPrice, updateBooking } from '@/lib/booking/crm-ops';
 import { claimDates, stayDates, overstayRooms, roomsOfBooking } from '@/lib/booking/hold';
 import { pushToAdmins } from '@/lib/push';
 import { operatedInventory } from '@/lib/booking/occupancy';
+import { websiteRoomIds } from '@/lib/booking/website-rooms';
 
 // Every property staff operate, with its units and groups (room types), for the "Rooms & prices" screen.
 export async function GET() {
@@ -138,7 +139,7 @@ export async function DELETE(request: NextRequest) {
                 continue;
             }
             if (ids.data.includes(act)) return NextResponse.json({ error: 'Move the guests to a room you are keeping' }, { status: 400 });
-            const r = b.check_in < today ? await moveRestOfStay(supabase, b, act, today, auth.user!.id) : await updateBooking(supabase, b.id, { roomId: act }, auth.user!.id, auth.role);
+            const r = b.check_in < today ? await moveRestOfStay(supabase, b, act, today, auth.user!.id, auth.role) : await updateBooking(supabase, b.id, { roomId: act }, auth.user!.id, auth.role);
             if (!r.ok) {
                 const { data: t } = await supabase.from('rooms').select('unit_code, name').eq('id', act).single();
                 return NextResponse.json({ error: `${g.guest} could not be moved to ${t?.unit_code || t?.name || 'that room'}: ${r.error}` }, { status: 409 });
@@ -167,9 +168,11 @@ export async function DELETE(request: NextRequest) {
 // A stay already under way moves from tonight: the new room takes the nights still to come, the nights
 // already slept stay on the old room (history and the daily log stay true).
 async function moveRestOfStay(supabase: any, b: { id: string; room_id: string; property_id: string; guest_name: string; check_in: string; check_out: string },
-    target: string, today: string, actor: string): Promise<{ ok: true } | { ok: false; error: string }> {
+    target: string, today: string, actor: string, role?: string): Promise<{ ok: true } | { ok: false; error: string }> {
     const { data: room } = await supabase.from('rooms').select('property_id, is_active, room_type_id').eq('id', target).single();
     if (!room || room.property_id !== b.property_id || room.is_active === false) return { ok: false, error: 'that room is not in this property' };
+    // the same rule as any move: only an admin puts a guest into a website-only room
+    if (role !== 'admin' && (await websiteRoomIds(supabase))?.has(target)) return { ok: false, error: 'that is a website-only room (an admin can move them there)' };
     if ((await roomsOfBooking(supabase, b)).length > 1) return { ok: false, error: 'it is a whole-flat booking' };
     if ((await overstayRooms(supabase, [target])).has(target)) return { ok: false, error: 'a guest is still checked in there past their check-out' };
     const nights = stayDates(today, b.check_out);

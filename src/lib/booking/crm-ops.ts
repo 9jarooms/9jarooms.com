@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import type { createAdminClient } from '@/lib/supabase/server';
 import { reclaim, roomsOfBooking, stayDates, lagosToday, overstayRooms, claimDates, guestsInside } from '@/lib/booking/hold';
+import { websiteRoomIds, websiteOnlyRefusal } from '@/lib/booking/website-rooms';
 import { pushToAdmins } from '@/lib/push';
 import { displayName } from '@/lib/staff-names';
 
@@ -286,6 +287,22 @@ export async function updateBooking(supabase: Db, id: string, body: BookingUpdat
             const earliest = new Date(Date.parse(`${today}T00:00:00Z`) - 2 * 86_400_000).toISOString().slice(0, 10);
             if (body.checkIn && body.checkIn !== booking.check_in && checkIn < earliest) return fail('A stay that started more than 2 days ago can only be entered by an admin.', 403);
             if (dates.length > 365 && dates.length > Number(booking.nights)) return fail('A stay this long can only be entered by an admin.', 403);
+        }
+        if (role !== 'admin') {
+            // website rooms (pilot): staff do not sell them, by a new booking, a move or an extension.
+            // An admin may (a guest moved because of a problem); a guest who wants more nights books them online.
+            const webOnly = await websiteRoomIds(supabase);
+            const intoWeb = roomId !== booking.room_id && webOnly?.has(roomId);
+            // more nights than before in a website room (moving the dates, early check-in and a guest
+            // already in the room staying on are fine: no new guest is sold a website room)
+            const longerInWeb = dates.length > Number(booking.nights) && !earlyCheckIn && booking.status !== 'checked_in'
+                && (rooms.length > 1 ? rooms : [roomId]).some(r => webOnly?.has(r));
+            if (webOnly && (intoWeb || longerInWeb)) {
+                const extra = longerInWeb && !intoWeb ? booking.check_out : checkIn;
+                const refusal = await websiteOnlyRefusal(supabase, roomId, extra, checkOut);
+                return fail(intoWeb ? refusal.error
+                    : `This is a website-only room: extra nights are booked on the website. Send the guest this link: ${refusal.link}`, 409);
+            }
         }
         if (roomId !== booking.room_id) {
             const { data: room } = await supabase.from('rooms').select('property_id, is_active, room_type_id').eq('id', roomId).single();

@@ -3,6 +3,7 @@ import { createAdminClient } from '@/lib/supabase/admin';
 import { readAllIn } from '@/lib/supabase/read-all';
 import { lagosToday } from '@/lib/booking/hold';
 import { addDays, CALENDAR_DAYS } from '@/lib/booking/limits';
+import { websiteRoomIds } from '@/lib/booking/website-rooms';
 
 // ROOM GROUPS — how the website sells rooms (owner decision, 9 Dec 2026).
 // A guest does not pick "room R3 for ₦25k"; they pick a GROUP: "Studio in Garki, ₦35,000".
@@ -78,6 +79,8 @@ export async function loadGroups(): Promise<RoomGroup[]> {
     const supabase = createAdminClient();
     const preview = await loadPreview();
     const show = new Set(preview?.showProperties || []);
+    // the pilot: only the rooms ticked as website rooms are sold here (none ticked yet = all)
+    const only = await websiteRoomIds(supabase);
     const hide = new Set(preview?.hideTypes || []);
 
     const { data: props } = await supabase
@@ -93,7 +96,7 @@ export async function loadGroups(): Promise<RoomGroup[]> {
         const area = cleanArea(preview?.properties?.[p.id]?.area || p.area);
         for (const t of (p.room_types || []) as any[]) {
             if (!t.is_active || hide.has(t.id)) continue;
-            const unitIds = ((p.rooms || []) as any[]).filter(r => r.is_active && r.room_type_id === t.id).map(r => r.id);
+            const unitIds = ((p.rooms || []) as any[]).filter(r => r.is_active && r.room_type_id === t.id && (!only || only.has(r.id))).map(r => r.id);
             if (unitIds.length === 0) continue;
             const name = (preview?.types?.[t.id]?.name || t.name || '').trim();
             const price = Number(t.price_per_night);
