@@ -17,8 +17,9 @@ export const metadata: Metadata = {
 
 const FALLBACK = `## Our promise to you
 - Check the room when you arrive, before you settle in.
-- Not happy? Tell us within 1 hour of arriving.
-- We move you to another room of the same type, or refund you in full.
+- If the room is not what you booked or what you were shown, tell us within 1 hour of arriving.
+- If another room of the same type is free, we move you there.
+- If you would rather leave, we refund you in full. A guest who stays in the room is not refunded.
 
 ## Rooms
 - You book a room type. Every room of that type is the same: same furniture, same finish, same price. We give you a free room of the type you booked.
