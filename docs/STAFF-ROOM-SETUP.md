@@ -39,7 +39,7 @@ It exists as the listing **"Wuye A4"**, with rooms **Wuye A4-R1** and **Wuye A4-
   - add the **Address**.
 - **Rooms → pick it → Photos & price** on "Wuye single room":
   - set the name to `Single room`;
-  - set **the price the owner confirms**: the system says ₦27,000, the owner said ₦35,000;
+  - leave the price at **₦27,000** (confirmed by the owner, 14 Dec);
   - add the photos;
   - switch **Show on the website** on.
 - Switch the building on with the green **"Property is live on the website"** switch at the top.
@@ -70,7 +70,7 @@ The new studios (the 24 photos from 9 Dec) are ₦35,000 `Studio`s. Use those ph
   - add the **Address**.
 - **Photos & price** on "Single Room Wuse 2":
   - set the name to `Single room`;
-  - set the price the owner confirms: the system says ₦45,000;
+  - leave the price at **₦45,000** (confirmed by the owner, 14 Dec);
   - switch the group and the building on.
 
 ### 5. Kaura (live already)
