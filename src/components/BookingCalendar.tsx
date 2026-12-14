@@ -25,6 +25,8 @@ interface CalendarProps {
     selectedCheckIn?: Date | null;
     selectedCheckOut?: Date | null;
     minimumStay?: number;
+    // public pages: dates further ahead than the availability the page has read are not offered
+    maxDaysAhead?: number;
 }
 
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -35,6 +37,7 @@ export default function BookingCalendar({
     selectedCheckIn: externalCheckIn,
     selectedCheckOut: externalCheckOut,
     minimumStay = 1,
+    maxDaysAhead,
 }: CalendarProps) {
     const [currentMonth, setCurrentMonth] = useState(new Date());
     const [checkIn, setCheckIn] = useState<Date | null>(externalCheckIn || null);
@@ -118,6 +121,7 @@ export default function BookingCalendar({
 
     const isDateDisabled = (date: Date): boolean => {
         if (isDatePast(date)) return true;
+        if (maxDaysAhead != null && isAfter(date, addDays(today, maxDaysAhead))) return true;
 
         const fullyBooked = isDateFullyBooked(date);
 

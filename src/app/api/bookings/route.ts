@@ -8,6 +8,8 @@ import { claimDates, releaseClaim, reclaim, holdExpiry, stayDates, lagosToday, o
 import { notifyCaretakersHold } from '@/lib/booking/notify-caretakers';
 import { pushBooking, pushToAdmins, pushToUser } from '@/lib/push';
 import { audit, checkTransferReference } from '@/lib/booking/crm-ops';
+import { checkStayDates, phoneDigits, ONLINE_MAX_NIGHTS, STAFF_MAX_NIGHTS, TERMS_VERSION } from '@/lib/booking/limits';
+import { applyDiscount, onlineBookingOpen } from '@/lib/booking/quote';
 
 const MAX_VIEWING_HOURS = 24;
 const MAX_OPEN_VIEWINGS = 5;   // per rep, so rooms cannot be tied up "for viewings"
@@ -43,12 +45,27 @@ const bookingSchema = z.object({
     totalAmount: z.number().min(0).optional().nullable(),
     deposit: z.object({ amount: z.number().positive(), method: z.string().max(40).optional().nullable(), reference: z.string().trim().max(80).optional().nullable() }).optional().nullable(),
     requestId: z.string().max(80).optional().nullable(),
+    // website guests: the unticked "send me offers" box, and the total they were shown before paying
+    marketingConsent: z.boolean().optional(),
+    expectedTotal: z.number().min(0).optional().nullable(),
     bookingSource: z.string().optional().nullable(),
     bookingType: z.string().optional().nullable(),
     notes: z.string().max(1000).optional().nullable()
 });
 
 type AdminClient = ReturnType<typeof createAdminClient>;
+
+// The Paystack link and the amount it asks, kept on the booking for every link (staff ones too): a
+// payment is judged against what its link asked, never against a total staff changed later (audit
+// A2-02). Tried twice: without it the payment would look like it came from nowhere.
+async function saveLink(supabase: AdminClient, bookingId: string, link: { access_code: string; authorization_url: string }, amount: number) {
+    const row = { paystack_access_code: link.access_code, paystack_authorization_url: link.authorization_url, link_amount: amount };
+    for (let i = 0; i < 2; i++) {
+        const { error } = await supabase.from('bookings').update(row).eq('id', bookingId);
+        if (!error) return;
+        console.error('[Booking API] could not save the payment link:', error.message);
+    }
+}
 
 // Undo a claim that lost the race: give back the cells and cancel the booking.
 // The network a public request comes from: the address, or for IPv6 its /64 (a phone can rotate
@@ -81,12 +98,36 @@ async function overHoldLimit(supabase: AdminClient, net: string | null, mode: st
         if (recentTries >= 20 + extra || open.length >= 6 + extra || (mode !== 'single' && whole >= 2 + extra)) return true;
     }
     const phone10 = (guest.phone || '').replace(/\D/g, '').slice(-10);
-    const who = [guest.email ? `guest_email.ilike.${guest.email.trim().toLowerCase().replace(/[,()%_*]/g, '')}` : '', phone10.length === 10 ? `guest_phone.ilike.%${phone10}` : '',
+    // exact email match: an email containing _ never matched itself through ilike (audit A1-01)
+    const email = (guest.email || '').trim().toLowerCase();
+    const who = [email && !/[",()\\]/.test(email) ? `guest_email.eq."${email}"` : '', phone10.length === 10 ? `guest_phone.ilike.%${phone10}` : '',
         guest.userId ? `user_id.eq.${guest.userId}` : ''].filter(Boolean);
     if (!who.length) return false;
     const { count } = await supabase.from('bookings').select('id', { count: 'exact', head: true })
         .eq('status', 'pending').gt('expires_at', nowIso).or(who.join(','));
     return (count || 0) >= 2 + extra;
+}
+
+// Unpaid website checkouts on one room type (or whole flats in one building) overlapping a stay.
+// Website holds may never take more than half of a type's free rooms, and one whole flat at a time
+// per building, so nobody can freeze the calendar with fake checkouts (audit 9 Dec, A1-01).
+async function openWebsiteHolds(supabase: AdminClient, scope: { roomTypeId: string } | { propertyId: string }, checkIn: string, checkOut: string) {
+    let q = supabase.from('bookings').select('id', { count: 'exact', head: true })
+        .is('created_by', null).eq('status', 'pending').gt('expires_at', new Date().toISOString())
+        .not('client_ip', 'is', null).lt('check_in', checkOut).gt('check_out', checkIn);
+    q = 'roomTypeId' in scope ? q.eq('room_type_id', scope.roomTypeId).eq('booking_mode', 'single') : q.eq('property_id', scope.propertyId).neq('booking_mode', 'single');
+    const { count } = await q;
+    return count || 0;
+}
+const BUSY_MESSAGE = 'Other guests are paying for this room type right now. Please try again in a few minutes, or message us on WhatsApp.';
+const CLOSED_MESSAGE = 'Online booking opens soon. Message us on WhatsApp and we will book you in straight away.';
+
+// What a website guest agreed to when they paid: the booking terms (always) and offers (only if they
+// ticked the box, never pre-ticked). Kept in the audit log: no new database columns (audit B3-13).
+async function recordConsent(supabase: AdminClient, bookingId: string, marketing: boolean, phone: string | null | undefined, email: string | null) {
+    await audit(supabase, null, bookingId, 'guest_consent', {
+        terms: TERMS_VERSION, marketing, source: 'website', phone: phone || null, email: email || null, at: new Date().toISOString(),
+    });
 }
 
 // Maintenance blocks leave the same trail as any other room taken off sale: the stay is not visible
@@ -192,6 +233,11 @@ export async function POST(request: NextRequest) {
         
         const body = validation.data;
         const { propertyId, mode, guestName, guestEmail, guestPhone, checkIn, checkOut, userId, isManualBooking } = body;
+        // dates are checked before any list of nights is built (audit A1-02)
+        const stayCheck = checkStayDates(checkIn, checkOut, isManualBooking ? STAFF_MAX_NIGHTS : ONLINE_MAX_NIGHTS,
+            isManualBooking ? 'A stay can be at most a year. Make a second booking for the rest.'
+                : `For stays longer than ${ONLINE_MAX_NIGHTS} nights, message us on WhatsApp and we will book it for you.`);
+        if ('error' in stayCheck) return NextResponse.json({ error: stayCheck.error }, { status: 400 });
         let { whatsappUserPhone, bookingSource } = body;
         const isHold = !!(isManualBooking && body.hold);
         if (isHold && (body.bookingType === 'maintenance' || bookingSource === 'maintenance')) {
@@ -292,27 +338,34 @@ export async function POST(request: NextRequest) {
             body.deposit.reference = null;
         }
         if (!isInternalBooking) {
+            // online booking is switched on by an admin in the console; until then only an admin can
+            // make a website booking (to test a real payment before guests can)
+            if (!(await onlineBookingOpen(supabase))) {
+                const { data: adminRole } = user ? await supabase.from('user_roles').select('role').eq('user_id', user.id).eq('role', 'admin').maybeSingle() : { data: null };
+                if (!adminRole) return NextResponse.json({ error: CLOSED_MESSAGE }, { status: 403 });
+            }
+            // WhatsApp is how a guest gets their address when email fails (audit A1-01, B3-03)
+            if (!phoneDigits(guestPhone)) return NextResponse.json({ error: 'Enter your WhatsApp number, so we can send you the address.' }, { status: 400 });
             if (checkIn < lagosToday()) return NextResponse.json({ error: 'Check-in date is in the past' }, { status: 400 });
-            const stayNights = stayDates(checkIn, checkOut).length;
-            if (stayNights > 90) return NextResponse.json({ error: 'For stays longer than 90 nights, please contact us on WhatsApp.' }, { status: 400 });
             if (checkIn > shiftDate(lagosToday(), 365)) return NextResponse.json({ error: 'Bookings open up to one year ahead.' }, { status: 400 });
 
             // the same guest trying again from the same connection (a failed card, the back button):
             // they go back to the checkout they already have, instead of being locked out by their own hold
             const retryEmail = (guestEmail || user?.email || '').trim().toLowerCase();
             const retryPhone = (guestPhone || '').replace(/\D/g, '').slice(-10);
-            if (clientNet && retryEmail && retryPhone.length === 10) {
+            if (clientNet && retryPhone.length === 10) {
                 const { data: same } = await supabase.from('bookings')
-                    .select('id, room_id, room_type_id, booking_mode, expires_at, guest_phone, paystack_authorization_url')
+                    .select('id, room_id, room_type_id, booking_mode, expires_at, guest_phone, guest_email, paystack_authorization_url, total_amount')
                     .eq('status', 'pending').eq('property_id', propertyId).eq('check_in', checkIn).eq('check_out', checkOut)
-                    .eq('guest_email', retryEmail).eq('client_ip', clientNet).gt('expires_at', new Date().toISOString())
+                    .eq('client_ip', clientNet).gt('expires_at', new Date().toISOString())
                     .not('paystack_authorization_url', 'is', null).limit(5);
                 // the website sends a grouped listing's id as roomId
                 const match = (same || []).find(b => b.booking_mode === mode && (b.guest_phone || '').replace(/\D/g, '').slice(-10) === retryPhone
+                    && (b.guest_email || '') === retryEmail
                     && (mode !== 'single' || b.room_id === roomId || b.room_type_id === (body.roomTypeId ?? roomId)));
                 if (match) {
                     return NextResponse.json({
-                        success: true, bookingId: match.id, paystackUrl: match.paystack_authorization_url,
+                        success: true, bookingId: match.id, paystackUrl: match.paystack_authorization_url, total: Number(match.total_amount),
                         payUrl: `${request.nextUrl.origin}/booking/pay/${match.id}`, expiresAt: match.expires_at,
                         holdMinutes: Math.max(Math.round((new Date(match.expires_at).getTime() - Date.now()) / 60000), 1),
                     });
@@ -321,8 +374,10 @@ export async function POST(request: NextRequest) {
             const guestKey = { email: guestEmail, phone: guestPhone, userId: user?.id };
             if (await overHoldLimit(supabase, clientNet, mode, guestKey)) return NextResponse.json({ error: WAITING_MESSAGE }, { status: 429 });
             // only live listings can be booked by the public
-            const { data: listing } = await supabase.from('properties').select('is_active, is_deleted').eq('id', propertyId).maybeSingle();
+            const { data: listing } = await supabase.from('properties').select('is_active, is_deleted, address').eq('id', propertyId).maybeSingle();
             if (!listing || !listing.is_active || listing.is_deleted) return NextResponse.json({ error: 'This property is not available.' }, { status: 404 });
+            // a guest who pays must get the address straight away (audit B3-12)
+            if (!String(listing.address || '').trim()) return NextResponse.json({ error: 'This room cannot be booked online yet. Message us on WhatsApp and we will book you in.' }, { status: 409 });
         }
         if (isInternalBooking && checkIn < shiftDate(lagosToday(), -2)) {
             // staff cannot quietly backdate a stay (an admin can, for corrections)
@@ -352,14 +407,6 @@ export async function POST(request: NextRequest) {
             return NextResponse.json({ error: 'A stay can be at most a year. Make a second booking for the rest.' }, { status: 400 });
         }
 
-        // guestEmail is required for guest bookings, unless they are logged in OR manual
-        if (!isManualBooking && !guestEmail && (!user || !user.email)) {
-            return NextResponse.json(
-                { error: 'Missing guest email' },
-                { status: 400 }
-            );
-        }
-
         // 1. Generate date array (check-in to day before check-out)
         if (!/^\d{4}-\d{2}-\d{2}/.test(checkIn) || !/^\d{4}-\d{2}-\d{2}/.test(checkOut)) {
             return NextResponse.json({ error: 'Dates must be YYYY-MM-DD' }, { status: 400 });
@@ -377,6 +424,7 @@ export async function POST(request: NextRequest) {
         // guests; claimDates still settles any true collision.
         // ============================================================
         let roomTypePricing: { total: number; perNight: number } | null = null;
+        let webHoldCap: { scope: { roomTypeId: string } | { propertyId: string }; allowed: number } | null = null;
         let resolvedRoomTypeId: string | null = null;
         let roomTypeIdParam = body.roomTypeId ?? null;
 
@@ -414,6 +462,11 @@ export async function POST(request: NextRequest) {
                 );
             }
 
+            if (!isInternalBooking) {
+                const open = await openWebsiteHolds(supabase, { roomTypeId: roomType.id }, checkIn, checkOut);
+                webHoldCap = { scope: { roomTypeId: roomType.id }, allowed: Math.max(1, Math.floor((candidates.length + open) / 2)) };
+                if (open >= webHoldCap.allowed) return NextResponse.json({ error: BUSY_MESSAGE }, { status: 429 });
+            }
             const pick = candidates[Math.floor(Math.random() * candidates.length)];
             roomId = pick.id;
             resolvedRoomTypeId = roomType.id;
@@ -564,6 +617,14 @@ export async function POST(request: NextRequest) {
                 );
             }
 
+            if (!isInternalBooking) {
+                webHoldCap = { scope: { propertyId }, allowed: 1 };
+                if (await openWebsiteHolds(supabase, webHoldCap.scope, checkIn, checkOut) >= 1) return NextResponse.json({ error: BUSY_MESSAGE }, { status: 429 });
+                if (body.expectedTotal != null && Math.abs(body.expectedTotal - option.price) > 1) {
+                    return NextResponse.json({ error: `The price for these dates is ₦${Math.round(option.price).toLocaleString('en-NG')}. Check it and tap Pay again.`, priceChanged: true, total: option.price }, { status: 409 });
+                }
+            }
+
             // 9jaRooms manages every property itself now: payments land in the
             // main Paystack account unless an owner sub-account is still set.
             const subaccount = property.owner?.paystack_subaccount_code || null;
@@ -621,7 +682,8 @@ export async function POST(request: NextRequest) {
                 .single();
 
             if (bookingError) throw new Error(bookingError.message);
-            if (!isInternalBooking && await overHoldLimit(supabase, clientNet, mode, { email: guestEmail, phone: guestPhone, userId: user?.id }, true)) {
+            if (!isInternalBooking && (await overHoldLimit(supabase, clientNet, mode, { email: guestEmail, phone: guestPhone, userId: user?.id }, true)
+                || (webHoldCap && await openWebsiteHolds(supabase, webHoldCap.scope, checkIn, checkOut) > webHoldCap.allowed))) {
                 await rollbackReservation(supabase, booking.id);
                 return NextResponse.json({ error: WAITING_MESSAGE }, { status: 429 });
             }
@@ -677,16 +739,11 @@ export async function POST(request: NextRequest) {
                         },
                     });
 
-                    await supabase
-                        .from('bookings')
-                        .update({
-                            paystack_access_code: payment.data.access_code,
-                            paystack_authorization_url: payment.data.authorization_url,
-                        })
-                        .eq('id', booking.id);
+                    await saveLink(supabase, booking.id, payment.data, totalAmount);
 
                     if (!isInternalBooking) {
                         notifyCaretakersHold(supabase, booking.id).catch(e => console.warn('[Booking API] caretaker alert failed:', e?.message));
+                        await recordConsent(supabase, booking.id, !!body.marketingConsent, guestPhone, finalGuestEmail);
                     }
 
                     return NextResponse.json({
@@ -695,6 +752,7 @@ export async function POST(request: NextRequest) {
                         paystackUrl: payment.data.authorization_url,
                         payUrl: `${origin}/booking/pay/${booking.id}`,
                         reference: reference,
+                        total: totalAmount,
                         expiresAt: expiresAt.toISOString(),
                         holdMinutes: Math.max(Math.round((expiresAt.getTime() - Date.now()) / 60000), 1),
                     });
@@ -748,6 +806,11 @@ export async function POST(request: NextRequest) {
             if (!group || group.is_active === false) return NextResponse.json({ error: 'That room is not available online.' }, { status: 404 });
             roomTypePricing = await priceRoomTypeStay(supabase, group, dates);
             resolvedRoomTypeId = group.id;
+            // the same cap as booking the group itself: a unit id is no way round it (review of A1-01)
+            const free = await findFreeUnits(supabase, group.id, dates);
+            const open = await openWebsiteHolds(supabase, { roomTypeId: group.id }, checkIn, checkOut);
+            webHoldCap = { scope: { roomTypeId: group.id }, allowed: Math.max(1, Math.floor((free.length + open) / 2)) };
+            if (open >= webHoldCap.allowed) return NextResponse.json({ error: BUSY_MESSAGE }, { status: 429 });
         }
 
         // a guest still checked in past their check-out date is still in the room tonight
@@ -781,17 +844,11 @@ export async function POST(request: NextRequest) {
         // stay on the flat nightly rate.
         let totalAmount = roomTypePricing ? roomTypePricing.total : pricePerNight * nightCount;
 
-        // Apply discount from property's discount_rules
-        if (property.discount_rules && Array.isArray(property.discount_rules) && bookingType !== 'maintenance') {
-            const sorted = [...property.discount_rules].sort((a: any, b: any) => b.min_nights - a.min_nights);
-            const bestRule = sorted.find((r: any) => nightCount >= r.min_nights);
-            if (bestRule) {
-                if (bestRule.discount_percent) {
-                    totalAmount = Math.round(totalAmount * (1 - bestRule.discount_percent / 100));
-                } else if (bestRule.discount_amount) {
-                    totalAmount = Math.max(0, totalAmount - bestRule.discount_amount);
-                }
-            }
+        // Apply discount from property's discount_rules (the same function the pages quote with)
+        if (bookingType !== 'maintenance') totalAmount = applyDiscount(totalAmount, nightCount, property.discount_rules);
+        // the guest is charged what they were shown, or told the new price before anything is held
+        if (!isInternalBooking && body.expectedTotal != null && Math.abs(body.expectedTotal - totalAmount) > 1) {
+            return NextResponse.json({ error: `The price for these dates is ₦${Math.round(totalAmount).toLocaleString('en-NG')}. Check it and tap Pay again.`, priceChanged: true, total: totalAmount }, { status: 409 });
         }
 
         if (bookingType === 'maintenance') {
@@ -862,7 +919,8 @@ export async function POST(request: NextRequest) {
             .single();
 
         if (bookingError) throw new Error(bookingError.message);
-        if (!isInternalBooking && await overHoldLimit(supabase, clientNet, mode, { email: guestEmail, phone: guestPhone, userId: user?.id }, true)) {
+        if (!isInternalBooking && (await overHoldLimit(supabase, clientNet, mode, { email: guestEmail, phone: guestPhone, userId: user?.id }, true)
+            || (webHoldCap && await openWebsiteHolds(supabase, webHoldCap.scope, checkIn, checkOut) > webHoldCap.allowed))) {
             await rollbackReservation(supabase, booking.id);
             return NextResponse.json({ error: WAITING_MESSAGE }, { status: 429 });
         }
@@ -966,16 +1024,11 @@ export async function POST(request: NextRequest) {
                 });
 
                 // Update booking with Paystack URL
-                await supabase
-                    .from('bookings')
-                    .update({
-                        paystack_access_code: payment.data.access_code,
-                        paystack_authorization_url: payment.data.authorization_url,
-                    })
-                    .eq('id', booking.id);
+                await saveLink(supabase, booking.id, payment.data, totalAmount);
 
                 if (!isInternalBooking) {
                     notifyCaretakersHold(supabase, booking.id).catch(e => console.warn('[Booking API] caretaker alert failed:', e?.message));
+                    await recordConsent(supabase, booking.id, !!body.marketingConsent, guestPhone, finalGuestEmail);
                 }
 
                 return NextResponse.json({
@@ -984,6 +1037,7 @@ export async function POST(request: NextRequest) {
                     paystackUrl: payment.data.authorization_url,
                     payUrl: `${origin}/booking/pay/${booking.id}`,
                     reference: reference,
+                    total: totalAmount,
                     expiresAt: expiresAt.toISOString(),
                     holdMinutes: Math.max(Math.round((expiresAt.getTime() - Date.now()) / 60000), 1),
                 });

@@ -179,6 +179,12 @@ export async function PATCH(request: NextRequest) {
 
     // price and live-on-the-website changes leave a trail and tell the owner
     const { data: before } = await supabase.from('properties').select('name, address, is_active, price_per_night, whole_apartment_price, two_bed_price').eq('id', body.propertyId).single();
+    // a listing on the website must have its address: paying guests are sent it straight away (audit B3-12)
+    const addressAfter = body.address !== undefined ? body.address : before?.address;
+    const liveAfter = body.isActive !== undefined ? body.isActive : before?.is_active;
+    if (liveAfter && !String(addressAfter || '').trim() && (body.isActive === true || body.address !== undefined)) {
+        return NextResponse.json({ error: 'Add the full address first: guests are sent it as soon as they pay.' }, { status: 400 });
+    }
     if (before) {
         const money: [string, unknown, unknown][] = [['nightly price', before.price_per_night, body.pricePerNight], ['whole-flat price', before.whole_apartment_price, body.wholeApartmentPrice], ['2-bed price', before.two_bed_price, body.twoBedPrice]];
         for (const [label, from, to] of money) {

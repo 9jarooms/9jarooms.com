@@ -1,8 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { validateWebhookSignature } from '@/lib/paystack';
 import { createAdminClient } from '@/lib/supabase/server';
-import { confirmPaidBooking, notifyTeamNewBooking, notifyGuestBookingConfirmed, BookingNotFound } from '@/lib/booking/payment-confirmed';
-import { notifyCaretakersPaid, notifyCaretakersRefundNeeded } from '@/lib/booking/notify-caretakers';
+import { confirmPaidBooking, notifyTeamNewBooking, notifyGuestBookingConfirmed, BookingNotFound, alertRefundNeeded, alertGuestEmailNotSent } from '@/lib/booking/payment-confirmed';
+import { notifyCaretakersPaid } from '@/lib/booking/notify-caretakers';
 import { inngest } from '@/lib/inngest/client';
 import { pushBooking } from '@/lib/push';
 
@@ -44,7 +44,7 @@ export async function POST(request: NextRequest) {
 
         if (refundNeeded) {
             console.error(`[Paystack] ${reference} paid after the hold expired and the unit is taken — refund needed`);
-            await notifyCaretakersRefundNeeded(supabase, booking.id).catch(e => console.error('[Paystack] refund alert failed:', e?.message));
+            await alertRefundNeeded(supabase, booking).catch(e => console.error('[Paystack] refund alert failed:', e?.message));
         } else if (!alreadyPaid) {
             const [team, guest] = await Promise.all([
                 notifyTeamNewBooking(supabase, booking).catch(e => ({ sent: false, reason: e?.message } as any)),
@@ -53,6 +53,7 @@ export async function POST(request: NextRequest) {
                 pushBooking(supabase, booking.id),
             ]);
             console.log(`[Paystack] ${reference} confirmed · team email: ${team.sent ? 'sent' : team.reason} · guest email: ${guest.sent ? 'sent' : guest.reason}`);
+            await alertGuestEmailNotSent(supabase, booking, guest);
 
             // WhatsApp confirmations still run through Inngest when it is configured
             try {

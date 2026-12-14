@@ -7,7 +7,7 @@ export default function PrivacyPage() {
   return (
     <main className="mx-auto max-w-3xl px-6 py-16 text-gray-800">
       <h1 className="mb-2 text-3xl font-bold">Privacy Policy</h1>
-      <p className="mb-8 text-sm text-gray-500">Last updated: 26 August 2026</p>
+      <p className="mb-8 text-sm text-gray-500">Last updated: 14 December 2026</p>
 
       <div className="space-y-6 leading-relaxed">
         <p>
@@ -41,6 +41,17 @@ export default function PrivacyPage() {
             Platform provided by Meta. Message content is stored securely so we can manage
             your booking and support requests. Automated replies may be used to help you book
             faster; you can ask to speak to a team member at any time.
+          </p>
+        </section>
+
+        <section>
+          <h2 className="mb-2 text-xl font-semibold">Offers and new rooms (only if you agree)</h2>
+          <p>
+            When you book on our website you can tick a box to receive offers and news of new
+            rooms on WhatsApp or email. The box is never ticked for you, and booking does not
+            depend on it. We only send offers to guests who ticked it, and we keep a record of
+            when you agreed. You can stop at any time: reply STOP to any message, or tell us on
+            WhatsApp, and we will not send you offers again.
           </p>
         </section>
 

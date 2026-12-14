@@ -4,6 +4,13 @@ import { createServerClient, createAdminClient } from '@/lib/supabase/server';
 import { isBlockedSlot } from '@/lib/booking/room-types';
 import type { RoomLite } from '@/lib/booking/options';
 import { getRoomTypeAvailability } from '@/lib/booking/room-types';
+import { checkStayDates, MAX_RANGE_NIGHTS } from '@/lib/booking/limits';
+
+// A date range is checked before any list of nights is built: no huge ranges (audit 9 Dec, A1-02).
+function badRange(from: string | null, to: string | null) {
+    const r = checkStayDates(from, to, MAX_RANGE_NIGHTS, `Ask for at most ${MAX_RANGE_NIGHTS} nights at a time`);
+    return 'error' in r ? NextResponse.json({ error: r.error }, { status: 400 }) : null;
+}
 
 // Get availability for a room
 export async function GET(request: NextRequest) {
@@ -39,8 +46,12 @@ export async function GET(request: NextRequest) {
             .eq('room_id', roomId)
             .order('date', { ascending: true });
 
+        if ((startDate && !/^\d{4}-\d{2}-\d{2}$/.test(startDate)) || (endDate && !/^\d{4}-\d{2}-\d{2}$/.test(endDate))) {
+            return NextResponse.json({ error: 'Dates must be YYYY-MM-DD' }, { status: 400 });
+        }
         if (startDate) query = query.gte('date', startDate);
         if (endDate) query = query.lte('date', endDate);
+        query = query.limit(1000);
 
         const { data, error } = await query;
 
@@ -67,6 +78,8 @@ async function getRoomTypesAvailability(searchParams: URLSearchParams) {
         if (!from || !to) {
             return NextResponse.json({ error: 'from and to are required' }, { status: 400 });
         }
+        const bad = badRange(from, to);
+        if (bad) return bad;
 
         const dates = stayDates(from, to);
 
@@ -105,6 +118,8 @@ async function getApartmentAvailability(searchParams: URLSearchParams) {
                 { status: 400 }
             );
         }
+        const bad = badRange(from, to);
+        if (bad) return bad;
 
         const supabase = createAdminClient();
 

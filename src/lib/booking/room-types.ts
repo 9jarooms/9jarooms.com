@@ -1,4 +1,5 @@
 import type { createAdminClient } from '@/lib/supabase/server';
+import { readAll } from '@/lib/supabase/read-all';
 
 type AdminClient = ReturnType<typeof createAdminClient>;
 
@@ -84,14 +85,17 @@ export async function getRoomTypeAvailability(
 
     const blockedByUnit = new Map<string, Set<string>>();
     if (unitIds.length > 0 && dates.length > 0) {
-        const { data: slots } = await supabase
+        // paged: units x nights passes Supabase's 1,000-row cap quickly (audit B1-07)
+        const slots = await readAll((from, to) => supabase
             .from('availability')
             .select('room_id, date, status, booking:bookings(expires_at, status)')
             .in('room_id', unitIds)
-            .in('date', dates);
+            .in('date', dates)
+            .order('date').order('room_id')
+            .range(from, to));
 
         const now = new Date();
-        for (const slot of (slots || []) as unknown as Array<{
+        for (const slot of slots as unknown as Array<{
             room_id: string; date: string; status: string;
             booking?: { expires_at: string | null } | null;
         }>) {
@@ -139,15 +143,17 @@ export async function findFreeUnits(
     const units = (unitRows || []) as UnitRow[];
     if (units.length === 0) return [];
 
-    const { data: slots } = await supabase
+    const slots = await readAll((from, to) => supabase
         .from('availability')
         .select('room_id, date, status, booking:bookings(expires_at, status)')
         .in('room_id', units.map(u => u.id))
-        .in('date', dates);
+        .in('date', dates)
+        .order('date').order('room_id')
+        .range(from, to));
 
     const now = new Date();
     const blocked = new Set<string>();
-    for (const slot of (slots || []) as unknown as Array<{
+    for (const slot of slots as unknown as Array<{
         room_id: string; date: string; status: string;
         booking?: { expires_at: string | null; status?: string | null } | null;
     }>) {

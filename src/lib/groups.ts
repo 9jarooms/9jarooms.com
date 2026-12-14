@@ -1,5 +1,8 @@
 import 'server-only';
 import { createAdminClient } from '@/lib/supabase/admin';
+import { readAllIn } from '@/lib/supabase/read-all';
+import { lagosToday } from '@/lib/booking/hold';
+import { addDays, CALENDAR_DAYS } from '@/lib/booking/limits';
 
 // ROOM GROUPS — how the website sells rooms (owner decision, 9 Dec 2026).
 // A guest does not pick "room R3 for ₦25k"; they pick a GROUP: "Studio in Garki, ₦35,000".
@@ -143,12 +146,17 @@ export async function loadGroup(slug: string) {
     // The group is full on a night only when every member is full.
     const supabase = createAdminClient();
     const unitIds = group.members.flatMap(m => m.unitIds);
-    const today = new Date().toISOString().slice(0, 10);
-    const { data: raw } = await supabase
+    // the next CALENDAR_DAYS only, read page by page: an open-ended read was silently cut at 1,000
+    // rows, showing booked nights as free (audit 9 Dec, B1-07)
+    const today = lagosToday();
+    const until = addDays(today, CALENDAR_DAYS);
+    const raw = await readAllIn(unitIds, 150, (part, from, to) => supabase
         .from('availability')
         .select('room_id, date, status, booking:bookings(expires_at, status)')
-        .in('room_id', unitIds)
-        .gte('date', today);
+        .in('room_id', part)
+        .gte('date', today).lt('date', until)
+        .order('date').order('room_id')
+        .range(from, to));
 
     const now = Date.now();
     const taken = new Set(

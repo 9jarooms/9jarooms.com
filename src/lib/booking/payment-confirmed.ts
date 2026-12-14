@@ -69,7 +69,50 @@ export async function confirmPaidBooking(supabase: Db, input: {
     if (existingTx) return { booking, alreadyPaid: true };
 
     const amount = input.amountKobo != null ? input.amountKobo / 100 : Number(booking.total_amount);
-    const done = ['paid', 'checked_in', 'completed'].includes(booking.status);
+    const total = Number(booking.total_amount);
+
+    // "Already paid" comes from the money in the ledger BEFORE this payment, never from the status
+    // (audit 9 Dec, A2-01): a guest checked in with nothing paid who then pays the link is a first
+    // payment, and must get their confirmation, not a "paid again, refund" note.
+    const { data: prior, error: priorErr } = await supabase.from('booking_payments')
+        .select('amount, paystack_reference, created_at').eq('booking_id', booking.id);
+    if (priorErr) throw new Error(`Ledger read failed: ${priorErr.message}`);
+    const same = (prior || []).find(r => r.paystack_reference === input.reference);
+    // this very payment is being confirmed right now by the other caller (the guest's redirect and the
+    // webhook arrive within a second): let that one finish and send the messages (audit B3-01). If
+    // that caller died, the 5-minute job re-checks the booking with Paystack and finishes it.
+    if (same && Date.now() - new Date(same.created_at).getTime() < 2 * 60 * 1000) return { booking, alreadyPaid: true };
+    const paidBefore = (prior || []).filter(r => r.paystack_reference !== input.reference).reduce((t, r) => t + Number(r.amount), 0);
+    const live = !['pending', 'expired', 'cancelled', 'no_show'].includes(booking.status);
+    const done = live && total > 0 && paidBefore + 1 >= total;
+    // the guest is already in the room (or has left): their nights are theirs, nothing to claim
+    const inStay = ['checked_in', 'completed'].includes(booking.status);
+
+    // Money that did not come through the link we made for this booking (audit A2-02): a staff lock,
+    // viewing or maintenance block never gets a Paystack link, and a staff booking's link is for its
+    // full price. Such a payment is recorded (the money is real) but never confirms anything: no
+    // status change, no "booking confirmed" messages; the owner is told to look at it.
+    const linkAsked = Number(booking.link_amount ?? booking.total_amount);
+    const notOurLink = !done && (
+        (!booking.paystack_authorization_url && booking.link_amount == null) ||
+        booking.booking_source === 'maintenance' ||
+        (!!booking.created_by && amount + 1 < Math.min(linkAsked, Math.max(total - paidBefore, 1))));
+    if (notOurLink) {
+        const { error: ledgerErr } = await supabase.from('booking_payments').insert({
+            booking_id: booking.id, amount, method: 'Paystack', note: `Paid online · ref ${input.reference} · NOT from this booking's payment link`, paystack_reference: input.reference,
+        });
+        if (ledgerErr && !/duplicate|unique/i.test(ledgerErr.message)) throw new Error(`Ledger write failed: ${ledgerErr.message}`);
+        const note = `PAYMENT DID NOT MATCH THE LINK (₦${Math.round(amount).toLocaleString('en-NG')}, ${input.reference}): ${!booking.paystack_authorization_url && booking.link_amount == null ? 'this booking never had a payment link' : booking.booking_source === 'maintenance' ? 'this is a maintenance block' : `the link asked ₦${Math.round(linkAsked).toLocaleString('en-NG')}`}. Nothing was confirmed: check who paid before doing anything.`;
+        await supabase.from('bookings').update({ notes: [booking.notes, note].filter(Boolean).join('\n') }).eq('id', booking.id);
+        const { error: txErr } = await supabase.from('transactions').insert({
+            paystack_reference: input.reference, paystack_event: 'charge.success', amount, currency: 'NGN', status: 'success', booking_id: booking.id, raw_payload: trimPayload(input.raw),
+        });
+        if (!txErr) {
+            const { pushToAdmins } = await import('@/lib/push');
+            await pushToAdmins(supabase, 'Odd online payment', `${booking.guest_name}: ₦${Math.round(amount).toLocaleString('en-NG')} (${input.reference}) did not come from this booking's link. Nothing was confirmed.`).catch(() => null);
+        }
+        return { booking, alreadyPaid: true };
+    }
 
     // Whatever the status, the nights must be ours before calling it paid: a hold can run out while
     // the guest is on Paystack and the room can be taken.
@@ -92,7 +135,7 @@ export async function confirmPaidBooking(supabase: Db, input: {
         refundNeeded = true;
         await releaseClaim(supabase, booking.id);
     }
-    if (!done && !refused) {
+    if (!done && !refused && !inStay) {
         const roomIds = await roomsOfBooking(supabase, booking);
         const dates = stayDates(booking.check_in, booking.check_out);
         const conflicts = await reclaim(supabase, booking.id, roomIds, dates, 'booked');
@@ -124,11 +167,11 @@ export async function confirmPaidBooking(supabase: Db, input: {
     if (ledgerErr && !/duplicate|unique/i.test(ledgerErr.message)) throw new Error(`Ledger write failed: ${ledgerErr.message}`);
     const { data: rows } = await supabase.from('booking_payments').select('amount').eq('booking_id', booking.id);
     const paidSoFar = (rows || []).reduce((t, r) => t + Number(r.amount), 0);
-    const total = Number(booking.total_amount);
+    booking.paid_so_far = paidSoFar;   // what the emails print as paid (never the price)
 
     const notes: string[] = [];
     if (movedTo) notes.push(`PAID AFTER THE LOCK RAN OUT (${input.reference}): first room was taken, moved to another identical room. Tell the guest their room number.`);
-    if (done) notes.push(`PAID ONLINE AGAIN (${input.reference}) on a booking that was already paid / checked in: refund ₦${Math.round(amount).toLocaleString('en-NG')} unless agreed otherwise.`);
+    if (done) notes.push(`EXTRA ONLINE PAYMENT (${input.reference}) on a booking that was already fully paid.`);
     if (refused) notes.push(`PAYMENT NOT ACCEPTED (₦${Math.round(amount).toLocaleString('en-NG')}, ${input.reference}): the booking was ${booking.status === 'cancelled' ? 'cancelled' : ['expired', 'pending'].includes(booking.status) && lateBy > 24 * 60 * 60 * 1000 ? 'long expired' : 'not fully paid'}. Refund or rebook the guest.`);
     if (paidSoFar > total + 1) notes.push(`OVERPAID by ₦${Math.round(paidSoFar - total).toLocaleString('en-NG')} (${input.reference}): refund the difference.`);
     if (paidSoFar + 1 < total) notes.push(`PART-PAID online: ₦${Math.round(amount).toLocaleString('en-NG')} of ₦${Math.round(total).toLocaleString('en-NG')} (${input.reference}).`);
@@ -140,8 +183,11 @@ export async function confirmPaidBooking(supabase: Db, input: {
         await supabase.from('bookings')
             .update({ status: 'cancelled', expires_at: null, notes: [booking.notes, ...notes].filter(Boolean).join('\n') })
             .eq('id', booking.id);
+    } else if (inStay) {
+        // checked in (or left) and now paid: record it, keep the status, send the confirmation
+        if (notes.length) await supabase.from('bookings').update({ notes: [booking.notes, ...notes].filter(Boolean).join('\n') }).eq('id', booking.id);
     } else {
-        const status = paidSoFar + 1 >= total ? 'paid' : 'confirmed';
+        const status = paidSoFar + 1 >= total || booking.status === 'paid' ? 'paid' : 'confirmed';
         const { error: upErr } = await supabase.from('bookings')
             .update({ status, expires_at: null, ...(notes.length ? { notes: [booking.notes, ...notes].filter(Boolean).join('\n') } : {}) })
             .eq('id', booking.id);
@@ -230,7 +276,7 @@ export async function notifyTeamNewBooking(supabase: Db, booking: any): Promise<
       ${row('Check-in', `${fmtDate(booking.check_in)}${p.check_in_time ? ' · ' + p.check_in_time : ''}`)}
       ${row('Check-out', `${fmtDate(booking.check_out)}${p.check_out_time ? ' · ' + p.check_out_time : ''}`)}
       ${row('Nights', booking.nights)}
-      ${row('Paid', naira(booking.total_amount))}
+      ${row('Paid', naira(booking.paid_so_far ?? booking.total_amount))}${Number(booking.paid_so_far ?? booking.total_amount) + 1 < Number(booking.total_amount) ? row('Still owed', naira(Number(booking.total_amount) - Number(booking.paid_so_far))) : ''}
     </table>
   </div>
 
@@ -277,17 +323,22 @@ export async function notifyGuestBookingConfirmed(booking: any): Promise<{ sent:
     <h3 style="margin-top:0;color:#111827">Booking Details</h3>
     <table style="width:100%;border-collapse:collapse">
       <tr><td style="padding:8px 0;color:#6b7280">Reference</td><td style="padding:8px 0;font-weight:bold;text-align:right">${esc(booking.paystack_reference)}</td></tr>
-      <tr><td style="padding:8px 0;color:#6b7280">Amount Paid</td><td style="padding:8px 0;font-weight:bold;text-align:right">${naira(booking.total_amount)}</td></tr>
+      <tr><td style="padding:8px 0;color:#6b7280">Amount Paid</td><td style="padding:8px 0;font-weight:bold;text-align:right">${naira(booking.paid_so_far ?? booking.total_amount)}</td></tr>
       <tr><td style="padding:8px 0;color:#6b7280">Check-in</td><td style="padding:8px 0;font-weight:bold;text-align:right">${fmtDate(booking.check_in)}${p.check_in_time ? ' (' + esc(p.check_in_time) + ')' : ''}</td></tr>
       <tr><td style="padding:8px 0;color:#6b7280">Check-out</td><td style="padding:8px 0;font-weight:bold;text-align:right">${fmtDate(booking.check_out)}${p.check_out_time ? ' (' + esc(p.check_out_time) + ')' : ''}</td></tr>
     </table>
   </div>
   <div style="margin-bottom:24px">
     <h3 style="color:#111827;border-bottom:1px solid #e5e7eb;padding-bottom:8px">📍 Location</h3>
-    <p style="margin-top:8px;line-height:1.5;font-size:15px"><strong>${esc(p.name)}</strong><br/>${esc(p.address)}<br/>${esc([p.area, p.city, p.state].filter(Boolean).join(', '))}</p>
+    <p style="margin-top:8px;line-height:1.5;font-size:15px"><strong>${esc(p.name)}</strong><br/>${String(p.address || '').trim() ? esc(p.address) : 'We will send you the exact address on WhatsApp shortly.'}<br/>${esc([p.area, p.city, p.state].filter(Boolean).join(', '))}</p>
   </div>
   ${p.check_in_instructions ? `<div style="margin-bottom:24px"><h3 style="color:#111827;border-bottom:1px solid #e5e7eb;padding-bottom:8px">🔑 Check-in Instructions</h3><div style="background:#fff;border:1px solid #e5e7eb;padding:16px;border-radius:8px;font-size:14px;margin-top:8px;line-height:1.6;white-space:pre-line">${esc(p.check_in_instructions)}</div></div>` : ''}
   ${p.house_rules ? `<div style="margin-bottom:24px"><h3 style="color:#111827;border-bottom:1px solid #e5e7eb;padding-bottom:8px">🏠 House Rules</h3><div style="background:#fff;border:1px solid #e5e7eb;padding:16px;border-radius:8px;font-size:14px;margin-top:8px;line-height:1.6;white-space:pre-line">${esc(p.house_rules)}</div></div>` : ''}
+  <div style="margin-bottom:24px;background:#0c1a0e;color:#fff;border-radius:12px;padding:16px 20px">
+    <p style="margin:0;font-weight:700;font-size:15px">Our promise: not happy with your room?</p>
+    <p style="margin:6px 0 0;font-size:14px;line-height:1.5;color:#d1fae5">Check the room when you arrive. If you are not happy, tell us within 1 hour of arriving and we will move you to another room or refund you in full.</p>
+  </div>
+  <p style="font-size:13px;color:#6b7280;margin:0 0 8px">Your booking terms: <a href="${SITE}/terms" style="color:#008737">${SITE.replace(/^https?:\/\//, '')}/terms</a></p>
   <div style="margin-top:32px;padding-top:24px;border-top:1px solid #e5e7eb;font-size:14px;color:#4b5563">
     <p style="margin:0;font-weight:600;color:#111827;font-size:16px">9jaRooms Host</p>
     <p style="margin:0">Need help? Reply to this email.</p>
@@ -302,20 +353,64 @@ export async function notifyGuestBookingConfirmed(booking: any): Promise<{ sent:
     return { sent: true };
 }
 
+// Money taken and no room for it: whoever can act must hear at once, not only a WhatsApp that Meta
+// may drop (audit 9 Dec, B3-02). Never throws.
+export async function alertRefundNeeded(supabase: Db, booking: any) {
+    const { notifyCaretakersRefundNeeded } = await import('@/lib/booking/notify-caretakers');
+    const { pushToAdmins } = await import('@/lib/push');
+    const paid = naira(booking.paid_so_far ?? booking.total_amount);
+    const who = `${booking.guest_name || 'A guest'}${booking.guest_phone ? ` (${booking.guest_phone})` : ''}`;
+    await Promise.all([
+        notifyCaretakersRefundNeeded(supabase, booking.id).catch(() => null),
+        pushToAdmins(supabase, 'Paid, but no room', `${who} paid ${paid} online (${booking.paystack_reference}) but the room was gone. Call them today: another room or a full refund.`).catch(() => null),
+        (async () => {
+            const resend = resendClient();
+            const to = resend ? await teamRecipients(supabase, booking) : [];
+            if (!resend || !to.length) return;
+            await resend.emails.send({
+                from: FROM, to, subject: `PAID, NO ROOM · ${booking.guest_name} · ${booking.paystack_reference}`,
+                html: `<div style="font-family:-apple-system,Segoe UI,Roboto,sans-serif;max-width:600px;margin:0 auto;color:#111827">
+  <h2 style="color:#b91c1c;margin:0 0 8px">A guest paid, but the room was no longer free</h2>
+  <p style="margin:0 0 12px">${esc(who)} paid ${esc(paid)} online for ${fmtDate(booking.check_in)} to ${fmtDate(booking.check_out)}. The booking was cancelled because the room had gone.</p>
+  <p style="margin:0 0 12px"><b>Call them today</b>: offer another room, or refund in full. Reference ${esc(booking.paystack_reference)}.</p>
+  ${booking.guest_phone ? `<p><a href="https://wa.me/${String(booking.guest_phone).replace(/[^0-9]/g, '').replace(/^0/, '234')}" style="display:inline-block;background:#25D366;color:#fff;text-decoration:none;font-weight:700;padding:12px 18px;border-radius:10px">WhatsApp the guest</a></p>` : ''}
+</div>`,
+            });
+        })().catch(e => console.error('[alertRefundNeeded] email', e?.message)),
+    ]);
+}
+
+// The guest email did not go (no email, a typo, a bounce): staff must send the address on WhatsApp
+// (audit B3-03). Never throws.
+export async function alertGuestEmailNotSent(supabase: Db, booking: any, result: { sent: boolean; reason?: string }) {
+    if (result.sent) return;
+    try {
+        const { pushToStaff } = await import('@/lib/push');
+        await pushToStaff(supabase, {
+            title: 'Send the address on WhatsApp',
+            body: `${booking.guest_name}${booking.guest_phone ? ` (${booking.guest_phone})` : ''} paid online, but the confirmation email did not go (${result.reason || 'unknown'}). Send them the address now.`,
+            tag: `address-${booking.id}`, url: '/dashboard',
+        });
+    } catch (e: any) {
+        console.error('[alertGuestEmailNotSent]', e?.message);
+    }
+}
+
 // Tell everyone what a Paystack confirmation means: refund alert, or the paid booking messages.
 // Never throws (a failed message must not undo or block a processed payment).
 export async function announcePayment(supabase: Db, r: PaidBookingResult) {
-    const { notifyCaretakersPaid, notifyCaretakersRefundNeeded } = await import('@/lib/booking/notify-caretakers');
+    const { notifyCaretakersPaid } = await import('@/lib/booking/notify-caretakers');
     try {
-        if (r.refundNeeded) { await notifyCaretakersRefundNeeded(supabase, r.booking.id); return; }
+        if (r.refundNeeded) { await alertRefundNeeded(supabase, r.booking); return; }
         if (r.alreadyPaid) return;
         const { pushBooking } = await import('@/lib/push');
-        await Promise.all([
+        const [, , guest] = await Promise.all([
             pushBooking(supabase, r.booking.id),
             notifyTeamNewBooking(supabase, r.booking).catch(() => null),
-            notifyGuestBookingConfirmed(r.booking).catch(() => null),
+            notifyGuestBookingConfirmed(r.booking).catch(e => ({ sent: false, reason: e?.message } as { sent: boolean; reason?: string })),
             notifyCaretakersPaid(supabase, r.booking.id).catch(() => null),
         ]);
+        if (guest) await alertGuestEmailNotSent(supabase, r.booking, guest);
     } catch (e: any) {
         console.error('[announcePayment]', e?.message);
     }

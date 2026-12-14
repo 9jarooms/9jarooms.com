@@ -74,8 +74,11 @@ The new studios (the 24 photos from 9 Dec) are ₦35,000 `Studio`s. Use those ph
   - switch the group and the building on.
 
 ### 5. Kaura (live already)
+- **Add Kaura's address:** Console → Properties → "Single Room in Kaura" → Edit → **Address**. Today it is empty, so Kaura rooms cannot be paid for online (guests are sent the address the moment they pay).
 - **"Room with Balcony" (₦40,000) has no photos.** Add them in **Photos & price**.
 - The other two groups are fine.
+
+**Every listing needs its address before it can go on the website.** The app now refuses to switch a listing on without one.
 
 ## Check when done
 - Open **9jarooms.com/rooms** on your phone. Every room type should appear once, under the right area, at the right price, with photos.

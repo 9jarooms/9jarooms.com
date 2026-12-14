@@ -1,8 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createAdminClient } from '@/lib/supabase/server';
 import { verifyPayment } from '@/lib/paystack';
-import { confirmPaidBooking, notifyTeamNewBooking, notifyGuestBookingConfirmed } from '@/lib/booking/payment-confirmed';
-import { notifyCaretakersPaid, notifyCaretakersRefundNeeded } from '@/lib/booking/notify-caretakers';
+import { confirmPaidBooking, notifyTeamNewBooking, notifyGuestBookingConfirmed, alertRefundNeeded, alertGuestEmailNotSent } from '@/lib/booking/payment-confirmed';
+import { notifyCaretakersPaid } from '@/lib/booking/notify-caretakers';
 import { inngest } from '@/lib/inngest/client';
 import { pushBooking } from '@/lib/push';
 
@@ -31,6 +31,14 @@ function publicView(b: any) {
 }
 
 const tries = new Map<string, { count: number; resetAt: number }>();
+
+// The WhatsApp number the confirm page offers ("Get your address on WhatsApp"): the guest's own
+// message reaches the team even when the email does not (audit 9 Dec, B3-03).
+async function contactWhatsapp(supabase: ReturnType<typeof createAdminClient>) {
+    const { data } = await supabase.from('site_settings').select('key, value').in('key', ['contact_whatsapp', 'contact_phone']);
+    const s = Object.fromEntries((data || []).map(r => [r.key, typeof r.value === 'string' ? r.value : String(r.value ?? '')]));
+    return s.contact_whatsapp || s.contact_phone || '09067779344';
+}
 
 export async function GET(request: NextRequest) {
     const { searchParams } = new URL(request.url);
@@ -65,13 +73,14 @@ export async function GET(request: NextRequest) {
             return NextResponse.json({ error: 'Booking not found' }, { status: 404 });
         }
 
+        const whatsapp = await contactWhatsapp(supabase);
         if (['paid', 'checked_in', 'completed'].includes(booking.status)) {
-            return NextResponse.json({ status: 'success', booking: publicView(booking) });
+            return NextResponse.json({ status: 'success', booking: publicView(booking), whatsapp });
         }
 
         const verification = await verifyPayment(reference);
         if (!verification.status || verification.data.status !== 'success') {
-            return NextResponse.json({ status: 'pending', paystack_status: verification.data?.status });
+            return NextResponse.json({ status: 'pending', paystack_status: verification.data?.status, whatsapp });
         }
 
         const { booking: confirmed, alreadyPaid, refundNeeded } = await confirmPaidBooking(supabase, {
@@ -83,8 +92,8 @@ export async function GET(request: NextRequest) {
 
         if (refundNeeded) {
             console.error(`[Verify] ${reference} paid after the hold expired and the unit is taken — refund needed`);
-            await notifyCaretakersRefundNeeded(supabase, confirmed.id);
-            return NextResponse.json({ status: 'refund_needed', booking: publicView(confirmed) });
+            await alertRefundNeeded(supabase, confirmed);
+            return NextResponse.json({ status: 'refund_needed', booking: publicView(confirmed), whatsapp });
         }
 
         if (!alreadyPaid) {
@@ -95,6 +104,7 @@ export async function GET(request: NextRequest) {
                 pushBooking(supabase, confirmed.id),
             ]);
             console.log(`[Verify] ${reference} confirmed · team email: ${team.sent ? 'sent' : team.reason} · guest email: ${guest.sent ? 'sent' : guest.reason}`);
+            await alertGuestEmailNotSent(supabase, confirmed, guest);
             try {
                 await inngest.send({
                     name: 'payment/confirmed',
@@ -113,9 +123,13 @@ export async function GET(request: NextRequest) {
 
         // the payment was processed (here or by the webhook) but the room was lost: never say "confirmed"
         if (updatedBooking && ['cancelled', 'expired', 'no_show'].includes(updatedBooking.status)) {
-            return NextResponse.json({ status: 'refund_needed', booking: publicView(updatedBooking) });
+            return NextResponse.json({ status: 'refund_needed', booking: publicView(updatedBooking), whatsapp });
         }
-        return NextResponse.json({ status: 'success', booking: publicView(updatedBooking) });
+        // a payment that confirmed nothing (not from this booking's link) is never shown as confirmed
+        if (!updatedBooking || !['paid', 'confirmed', 'checked_in', 'completed'].includes(updatedBooking.status)) {
+            return NextResponse.json({ status: 'pending', whatsapp });
+        }
+        return NextResponse.json({ status: 'success', booking: publicView(updatedBooking), whatsapp });
     } catch (error: any) {
         console.error('API /bookings/verify Error:', error);
         return NextResponse.json({ error: 'Could not check this payment right now. Please try again.' }, { status: 500 });

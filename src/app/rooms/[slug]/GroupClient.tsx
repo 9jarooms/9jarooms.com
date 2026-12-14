@@ -1,13 +1,14 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
-import { format, addDays } from 'date-fns';
+import { format } from 'date-fns';
 import { Check, MapPin, Phone, MessageCircle, ShieldCheck, Layers, Clock } from 'lucide-react';
 import PropertyGallery from '@/components/PropertyGallery';
 import BookingCalendar from '@/components/BookingCalendar';
 import GroupCard from '@/components/GroupCard';
 import type { RoomGroup } from '@/lib/groups';
+import { CALENDAR_DAYS } from '@/lib/booking/limits';
 
 const fmtTime = (t: string | null) => {
     if (!t) return null;
@@ -19,12 +20,15 @@ const fmtTime = (t: string | null) => {
 
 const waLink = (n: string, text: string) => `https://wa.me/${n.replace(/[^0-9]/g, '').replace(/^0/, '234')}?text=${encodeURIComponent(text)}`;
 
-export default function GroupClient({ group, others, fullNights, contactPhone, contactWhatsapp }: {
+type Quote = { available: boolean; propertyId?: string; roomTypeId?: string; total?: number; live?: boolean; message?: string };
+
+export default function GroupClient({ group, others, fullNights, contactPhone, contactWhatsapp, online }: {
     group: RoomGroup;
     others: RoomGroup[];
     fullNights: Record<string, string[]>;
     contactPhone: string;
     contactWhatsapp: string;
+    online: boolean;      // guests can pay on the website (the admin switch)
 }) {
     const [checkIn, setCheckIn] = useState<Date | null>(null);
     const [checkOut, setCheckOut] = useState<Date | null>(null);
@@ -38,19 +42,28 @@ export default function GroupClient({ group, others, fullNights, contactPhone, c
     }, [group, fullNights]);
 
     const nights = checkIn && checkOut ? Math.round((checkOut.getTime() - checkIn.getTime()) / 86400000) : 0;
-    const stay = useMemo(() => {
-        if (!checkIn || nights <= 0) return [] as string[];
-        return Array.from({ length: nights }, (_, i) => format(addDays(checkIn, i), 'yyyy-MM-dd'));
-    }, [checkIn, nights]);
 
-    // The building + room type that has a free room for EVERY night (live listings first).
-    const pick = useMemo(() => {
-        if (!stay.length) return null;
-        const ordered = [...group.members].sort((a, b) => Number(b.live) - Number(a.live));
-        return ordered.find(m => !stay.some(d => (fullNights[m.roomTypeId] || []).includes(d))) || null;
-    }, [stay, group, fullNights]);
+    // The server picks the building + room type with ONE room free for EVERY night, and prices it
+    // exactly as the payment will (audit 9 Dec, B1-08 / B3-06). The calendar alone cannot tell: a night
+    // shows free while any room is free, but a stay needs the same room every night.
+    const stayKey = checkIn && checkOut && nights > 0 ? `${format(checkIn, 'yyyy-MM-dd')}|${format(checkOut, 'yyyy-MM-dd')}` : '';
+    const [quote, setQuote] = useState<Quote | null>(null);
+    const [quoteFor, setQuoteFor] = useState('');
+    useEffect(() => {
+        if (!stayKey) return;   // nothing shown without dates; a later quote replaces the old one
+        const [ci, co] = stayKey.split('|');
+        let gone = false;
+        fetch(`/api/quote?group=${encodeURIComponent(group.slug)}&in=${ci}&out=${co}`)
+            .then(r => r.json().catch(() => null))
+            .then((q: Quote | null) => { if (!gone) { setQuote(q && typeof q.available === 'boolean' ? q : { available: false, message: 'Could not check these dates. Please try again.' }); setQuoteFor(stayKey); } })
+            .catch(() => { if (!gone) { setQuote({ available: false, message: 'Could not check these dates. Please try again.' }); setQuoteFor(stayKey); } });
+        return () => { gone = true; };
+    }, [stayKey, group.slug]);
+    const checking = !!stayKey && quoteFor !== stayKey;
+    const pick = !checking && quote?.available && quote.propertyId && quote.roomTypeId
+        ? { propertyId: quote.propertyId, roomTypeId: quote.roomTypeId, live: !!quote.live } : null;
 
-    const total = nights * group.price;
+    const total = pick && typeof quote?.total === 'number' ? quote.total : nights * group.price;
     const bookHref = pick && checkIn && checkOut
         ? `/property/${pick.propertyId}?type=${pick.roomTypeId}&in=${format(checkIn, 'yyyy-MM-dd')}&out=${format(checkOut, 'yyyy-MM-dd')}`
         : null;
@@ -169,16 +182,22 @@ export default function GroupClient({ group, others, fullNights, contactPhone, c
                     {/* Booking */}
                     <aside className="lg:sticky lg:top-[84px] h-fit rounded-2xl border border-gray-200 bg-white p-5 shadow-sm" id="book">
                         <p className="text-[17px] font-semibold text-gray-900">Choose your dates</p>
-                        <p className="mt-0.5 text-[13px] text-gray-500">Book online and get your confirmation straight away.</p>
+                        <p className="mt-0.5 text-[13px] text-gray-500">{online ? 'Book online and get your confirmation straight away.' : 'Pick your dates, then book with our team in minutes.'}</p>
                         <div className="mt-4">
-                            <BookingCalendar availability={calendar} selectedCheckIn={checkIn} selectedCheckOut={checkOut}
+                            <BookingCalendar availability={calendar} selectedCheckIn={checkIn} selectedCheckOut={checkOut} maxDaysAhead={CALENDAR_DAYS}
                                 onDateSelect={(a, b) => { setCheckIn(a); setCheckOut(b); }} />
                         </div>
 
                         {nights > 0 && (
                             <div className="mt-4 rounded-xl bg-gray-50 p-4 text-[14.5px]">
-                                <div className="flex justify-between text-gray-700"><span>₦{group.price.toLocaleString()} × {nights} night{nights === 1 ? '' : 's'}</span><span>₦{total.toLocaleString()}</span></div>
-                                {!pick && <p className="mt-2 text-[13.5px] text-red-600">Sorry, every room of this type is taken on at least one of those nights. Try other dates.</p>}
+                                {checking ? <p className="text-gray-500">Checking these dates…</p> : pick ? (
+                                    <>
+                                        <div className="flex justify-between text-gray-700"><span>{nights} night{nights === 1 ? '' : 's'}</span><span>₦{total.toLocaleString()}</span></div>
+                                        {total !== nights * group.price && <p className="mt-1 text-[12.5px] text-gray-500">Exact price for your dates (special prices and long-stay discounts included).</p>}
+                                    </>
+                                ) : (
+                                    <p className="text-[13.5px] text-red-600">{quote?.message || 'Sorry, no room of this type is free for all of those nights.'}</p>
+                                )}
                             </div>
                         )}
 
@@ -188,7 +207,7 @@ export default function GroupClient({ group, others, fullNights, contactPhone, c
                             </Link>
                         ) : (
                             <button type="button" disabled className="mt-4 h-12 w-full rounded-xl bg-gray-200 text-[15px] font-semibold text-gray-500">
-                                {nights > 0 && pick && !pick.live ? 'Preview: booking opens when this group is live' : 'Pick your dates to book'}
+                                {checking ? 'Checking these dates…' : nights > 0 && pick && !pick.live ? 'Preview: booking opens when this group is live' : nights > 0 ? 'Not free for these dates' : 'Pick your dates to book'}
                             </button>
                         )}
 

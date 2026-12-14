@@ -25,7 +25,10 @@ import {
     Tag,
     CalendarDays,
     Sparkles,
+    ShieldCheck,
+    Lock,
 } from 'lucide-react';
+import { emailSuggestion, phoneDigits, applyDiscount, CALENDAR_DAYS } from '@/lib/booking/limits';
 import BookingCalendar from '@/components/BookingCalendar';
 import { trackConversion, CONVERSION_CONTACT } from '@/lib/gtag';
 import PropertyGallery from '@/components/PropertyGallery';
@@ -83,9 +86,12 @@ interface Props {
     contactPhone?: string;
     contactWhatsapp?: string;
     similarProperties?: any[];
+    // the booking form and Pay button: online booking is on (or an admin is testing it) and the listing has an address
+    canBook?: boolean;
+    onlineOpen?: boolean;
 }
 
-export default function PropertyDetailClient({ property, rooms, availability, unavailable = [], isApartment = false, wholeApartmentPrice = null, twoBedPrice = null, duplexData = null, contactPhone, contactWhatsapp, similarProperties = [] }: Props) {
+export default function PropertyDetailClient({ property, rooms, availability, unavailable = [], isApartment = false, wholeApartmentPrice = null, twoBedPrice = null, duplexData = null, contactPhone, contactWhatsapp, similarProperties = [], canBook = false, onlineOpen = false }: Props) {
     const router = useRouter();
     const [selectedRoom, setSelectedRoom] = useState<Room | null>(rooms.length === 1 && !isApartment ? rooms[0] : null);
     const [selectedOptionKey, setSelectedOptionKey] = useState<string | null>(null);
@@ -102,6 +108,12 @@ export default function PropertyDetailClient({ property, rooms, availability, un
     const [error, setError] = useState('');
     const [bookingSuccess, setBookingSuccess] = useState(false);
     const [copied, setCopied] = useState(false);
+    const [marketingConsent, setMarketingConsent] = useState(false);
+    // the server's price and availability for a room type and these dates (the same numbers Paystack will charge)
+    const [quote, setQuote] = useState<{ available: boolean; total: number; message?: string } | null>(null);
+    const [quoteFor, setQuoteFor] = useState('');
+    // a new price the server gave for one exact choice (room + dates); any other choice ignores it
+    const [newPrice, setNewPrice] = useState<{ key: string; total: number } | null>(null);
 
     // A caretaker's shared link carries the dates: /property/<id>?in=YYYY-MM-DD&out=YYYY-MM-DD
     useEffect(() => {
@@ -304,12 +316,44 @@ export default function PropertyDetailClient({ property, rooms, availability, un
         if (co) trackEvent('dates_selected');
     };
 
+    // A pooled room type: ask the server for the exact price and whether ONE room is free for every
+    // night (the calendar only greys nights when every room is taken). Plain rooms keep the page maths.
+    const quoteKey = !isApartment && !selectedDuplex && selectedRoom && checkIn && checkOut
+        ? `${selectedRoom.id}|${format(checkIn, 'yyyy-MM-dd')}|${format(checkOut, 'yyyy-MM-dd')}` : '';
+    useEffect(() => {
+        if (!quoteKey) return;   // nothing to quote; quoteReady and payTotal ignore an old quote
+        const [type, ci, co] = quoteKey.split('|');
+        let gone = false;
+        fetch(`/api/quote?type=${type}&in=${ci}&out=${co}`)
+            .then(r => (r.ok ? r.json() : null))
+            .then(q => { if (!gone) { setQuote(q && typeof q.total === 'number' ? q : q && q.available === false ? { available: false, total: 0, message: q.message } : null); setQuoteFor(quoteKey); } })
+            .catch(() => { if (!gone) { setQuote(null); setQuoteFor(quoteKey); } });
+        return () => { gone = true; };
+    }, [quoteKey]);
+    const quoteReady = !quoteKey || quoteFor === quoteKey;
+    const choiceKey = `${selectedRoom?.id}|${selectedOptionKey}|${selectedDuplex}|${checkIn?.getTime()}|${checkOut?.getTime()}`;
+
+    // what the guest pays: the server's quote for a room type, else the page's own sum for flats
+    const liveQuote = quoteKey && quoteReady ? quote : null;
+    const payTotal = newPrice?.key === choiceKey ? newPrice.total : (selectedDuplex ? duplexTotal
+        // one room of a flat is priced like any single room: the long-stay discount applies (bundles are fixed)
+        : isApartment ? (selectedOption ? (selectedOption.type === 'single' ? applyDiscount(selectedOption.price, nights, discountRules) : selectedOption.price) : 0)
+            : liveQuote && liveQuote.available && liveQuote.total > 0 ? liveQuote.total : totalAmount);
+    const quoteBlocks = !!quoteKey && quoteReady && liveQuote?.available === false;
+    const emailFix = guestEmail ? emailSuggestion(guestEmail) : null;
+    const phoneOk = !!phoneDigits(guestPhone);
+    const canPay = canBook && canEnquire && quoteReady && !quoteBlocks && guestName.trim().length >= 2 && phoneOk && !isBooking;
+
     const handleBooking = async () => {
         // Duplex bundles let the API pick the concrete free unit (no roomId).
         const bookingRoomId = selectedDuplex ? undefined : (isApartment ? selectedOption?.roomIds[0] : selectedRoom?.id);
         const bookingModeToSend = selectedDuplex ? selectedDuplex : (isApartment ? bookingMode : 'single');
-        if ((!bookingRoomId && !selectedDuplex) || !checkIn || !checkOut || !guestName || !guestEmail || !guestPhone) {
-            setError('Please fill in all required fields');
+        if ((!bookingRoomId && !selectedDuplex) || !checkIn || !checkOut || guestName.trim().length < 2) {
+            setError('Please enter your name and pick your dates');
+            return;
+        }
+        if (!phoneDigits(guestPhone)) {
+            setError('Enter your WhatsApp number, so we can send you the address');
             return;
         }
         if (property.minimum_stay && nights < property.minimum_stay) {
@@ -327,13 +371,20 @@ export default function PropertyDetailClient({ property, rooms, availability, un
                     propertyId: property.id,
                     mode: bookingModeToSend,
                     guestName,
-                    guestEmail,
+                    guestEmail: guestEmail.trim() || null,
                     guestPhone,
                     checkIn: format(checkIn, 'yyyy-MM-dd'),
                     checkOut: format(checkOut, 'yyyy-MM-dd'),
+                    marketingConsent,
+                    expectedTotal: payTotal,
                 }),
             });
             const data = await response.json();
+            // the price changed (a special-date price, a discount): show it and let the guest tap Pay again
+            if (response.status === 409 && data.priceChanged && typeof data.total === 'number') {
+                setNewPrice({ key: choiceKey, total: data.total });
+                throw new Error(data.error);
+            }
             if (!response.ok) throw new Error(data.error || 'Failed to initialize payment');
             if (data.paystackUrl) {
                 window.location.href = data.paystackUrl;
@@ -691,6 +742,7 @@ export default function PropertyDetailClient({ property, rooms, availability, un
                                 <>
                                     <p className="text-sm text-gray-500 mb-3">Book a single room, or take the whole apartment.</p>
                                     <BookingCalendar
+                                        maxDaysAhead={CALENDAR_DAYS}
                                         availability={apartmentCalendarAvailability}
                                         onDateSelect={handleDateSelect}
                                         selectedCheckIn={checkIn}
@@ -749,6 +801,7 @@ export default function PropertyDetailClient({ property, rooms, availability, un
                                 </>
                             ) : selectedDuplex ? (
                                 <BookingCalendar
+                                    maxDaysAhead={CALENDAR_DAYS}
                                     availability={duplexCalendarAvailability}
                                     onDateSelect={handleDateSelect}
                                     selectedCheckIn={checkIn}
@@ -757,6 +810,7 @@ export default function PropertyDetailClient({ property, rooms, availability, un
                                 />
                             ) : selectedRoom ? (
                                 <BookingCalendar
+                                    maxDaysAhead={CALENDAR_DAYS}
                                     availability={roomAvailability}
                                     onDateSelect={handleDateSelect}
                                     selectedCheckIn={checkIn}
@@ -803,7 +857,7 @@ export default function PropertyDetailClient({ property, rooms, availability, un
                                     </div>
                                     <div className="flex justify-between font-semibold text-lg pt-2 border-t border-gray-100">
                                         <span>Total</span>
-                                        <span className="text-green-600">₦{formatPrice(selectedOption.price)}</span>
+                                        <span className="text-green-600">₦{formatPrice(payTotal)}</span>
                                     </div>
                                 </div>
                             )}
@@ -838,15 +892,74 @@ export default function PropertyDetailClient({ property, rooms, availability, un
                                             <span className="text-green-600">-₦{formatPrice(discountAmount)}</span>
                                         </div>
                                     )}
+                                    {payTotal !== totalAmount && (
+                                        <p className="text-[12.5px] text-gray-500">Some of these nights have a special price: the total below is the exact amount for your dates.</p>
+                                    )}
                                     <div className="flex justify-between font-semibold text-lg pt-2 border-t border-gray-100">
                                         <span>Total</span>
                                         <div className="text-right">
-                                            {appliedDiscount && discountAmount > 0 && (
+                                            {appliedDiscount && discountAmount > 0 && payTotal === totalAmount && (
                                                 <span className="text-sm line-through text-gray-400 mr-2">₦{formatPrice(subtotal)}</span>
                                             )}
-                                            <span className="text-green-600">₦{formatPrice(totalAmount)}</span>
+                                            <span className="text-green-600">₦{formatPrice(payTotal)}</span>
                                         </div>
                                     </div>
+                                </div>
+                            )}
+
+                            {/* Book and pay online (audit 9 Dec, B3-04): name, WhatsApp, optional email, offers box never ticked */}
+                            {canBook && canEnquire && (
+                                <div className="mt-6 rounded-2xl border border-gray-200 p-4 space-y-3">
+                                    {!onlineOpen && (
+                                        <p className="rounded-lg bg-amber-50 px-3 py-2 text-[12.5px] font-medium text-amber-900">Admin test: guests do not see this form until online booking is switched on in Settings.</p>
+                                    )}
+                                    {quoteKey && !quoteReady && <p className="text-[13px] text-gray-500">Checking these dates…</p>}
+                                    {quoteBlocks && (
+                                        <p className="rounded-lg bg-red-50 px-3 py-2 text-[13px] text-red-700">{liveQuote?.message || 'Not available for these dates.'} Try other dates, or message us on WhatsApp.</p>
+                                    )}
+                                    {!quoteBlocks && (
+                                        <>
+                                            <p className="text-[15px] font-semibold text-gray-900">Book and pay now</p>
+                                            <label className="block">
+                                                <span className="text-[13px] font-medium text-gray-700">Full name</span>
+                                                <input value={guestName} onChange={e => setGuestName(e.target.value)} autoComplete="name"
+                                                    className="mt-1 w-full rounded-xl border border-gray-200 px-3 py-2.5 text-[15px] outline-none focus:border-green-500" />
+                                            </label>
+                                            <label className="block">
+                                                <span className="text-[13px] font-medium text-gray-700">WhatsApp number</span>
+                                                <input value={guestPhone} onChange={e => setGuestPhone(e.target.value)} inputMode="tel" autoComplete="tel" placeholder="0803 123 4567"
+                                                    className="mt-1 w-full rounded-xl border border-gray-200 px-3 py-2.5 text-[15px] outline-none focus:border-green-500" />
+                                                {guestPhone && !phoneOk && <span className="mt-1 block text-[12.5px] text-red-600">Enter the full number, at least 10 digits.</span>}
+                                            </label>
+                                            <label className="block">
+                                                <span className="text-[13px] font-medium text-gray-700">Email <span className="font-normal text-gray-400">(optional, for your receipt)</span></span>
+                                                <input value={guestEmail} onChange={e => setGuestEmail(e.target.value)} type="email" inputMode="email" autoComplete="email"
+                                                    className="mt-1 w-full rounded-xl border border-gray-200 px-3 py-2.5 text-[15px] outline-none focus:border-green-500" />
+                                                {emailFix && (
+                                                    <button type="button" onClick={() => setGuestEmail(emailFix)} className="mt-1 text-left text-[12.5px] text-amber-700 underline">Did you mean {emailFix}?</button>
+                                                )}
+                                            </label>
+                                            {phoneOk && (
+                                                <p className="rounded-lg bg-gray-50 px-3 py-2 text-[12.5px] text-gray-600">
+                                                    We will send the address to WhatsApp <b>{guestPhone.trim()}</b>{guestEmail.trim() ? <> and to <b>{guestEmail.trim()}</b></> : null}. Please check {guestEmail.trim() ? 'they are' : 'it is'} right.
+                                                </p>
+                                            )}
+                                            <label className="flex items-start gap-2.5 text-[13px] text-gray-700">
+                                                <input type="checkbox" checked={marketingConsent} onChange={e => setMarketingConsent(e.target.checked)} className="mt-0.5 h-4 w-4 shrink-0 accent-green-600" />
+                                                <span>Send me offers and new rooms on WhatsApp or email. You can stop any time.</span>
+                                            </label>
+                                            <p className="flex items-start gap-2 text-[12.5px] leading-snug text-gray-600">
+                                                <ShieldCheck size={16} className="mt-px shrink-0 text-green-600" />
+                                                <span>Not happy with the room when you arrive? Tell us within 1 hour and we move you or refund you in full. By paying you agree to our <a href="/terms" target="_blank" className="underline">booking terms</a>.</span>
+                                            </p>
+                                            {error && <p className="text-[13px] text-red-600">{error}</p>}
+                                            <button type="button" onClick={handleBooking} disabled={!canPay}
+                                                className="flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-green-700 text-[15.5px] font-semibold text-white hover:bg-green-800 disabled:bg-gray-200 disabled:text-gray-500">
+                                                <Lock size={16} /> {isBooking ? 'Opening payment…' : `Pay ₦${formatPrice(payTotal)} securely`}
+                                            </button>
+                                            <p className="text-center text-[11.5px] text-gray-400">Paid through Paystack. Your room is held for 30 minutes while you pay.</p>
+                                        </>
+                                    )}
                                 </div>
                             )}
 
@@ -870,12 +983,12 @@ export default function PropertyDetailClient({ property, rooms, availability, un
                                             : 'Select dates to enquire'}
                                 </button>
                             )}
-                            {checkIn && checkOut && (
+                            {checkIn && checkOut && !canBook && (
                                 <p className="text-center text-xs text-gray-400 mt-2">Our team will confirm availability and send your payment link</p>
                             )}
 
                             {/* Direct Pay Coming Soon */}
-                            {checkIn && checkOut && (
+                            {checkIn && checkOut && !canBook && (
                                 <div className="mt-4 pt-4 border-t border-gray-100">
                                     <div className="w-full py-3 rounded-xl border border-dashed border-gray-200 text-center">
                                         <p className="text-xs font-medium text-gray-400">Direct payment <span className="text-gray-500">coming soon</span></p>

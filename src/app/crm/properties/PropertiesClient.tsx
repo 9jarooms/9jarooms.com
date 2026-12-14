@@ -25,10 +25,11 @@ export default function PropertiesClient() {
     useEffect(() => { load(); }, [load]);
 
     const toggleActive = async (p: any) => {
-        await fetch('/api/crm/properties', {
+        const res = await fetch('/api/crm/properties', {
             method: 'PATCH', headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ propertyId: p.id, isActive: !p.is_active }),
         });
+        if (!res.ok) alert((await res.json().catch(() => ({}))).error || 'Could not update');
         load();
     };
 

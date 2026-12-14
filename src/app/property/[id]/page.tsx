@@ -5,6 +5,10 @@ import type { Metadata } from 'next';
 import Header from '@/components/Header';
 import PropertyDetailClient from './PropertyDetailClient';
 import { groupDuplexes } from '@/lib/booking/options';
+import { readAllIn } from '@/lib/supabase/read-all';
+import { lagosToday } from '@/lib/booking/hold';
+import { addDays, CALENDAR_DAYS } from '@/lib/booking/limits';
+import { onlineBookingOpen } from '@/lib/booking/quote';
 
 interface Props {
     params: Promise<{ id: string }>;
@@ -94,11 +98,16 @@ export default async function PropertyPage({ params }: Props) {
     // Get availability for all rooms (next 90 days), joining bookings to check expiration
     const roomIds = rooms?.map((r) => r.id) || [];
     const { createAdminClient: adminClient } = await import('@/lib/supabase/server');
-    const { data: rawAvailability } = await adminClient()
+    // the next CALENDAR_DAYS only, read page by page (an open-ended read was cut at 1,000 rows, audit B1-07)
+    const today = lagosToday();
+    const db = adminClient();
+    const rawAvailability = await readAllIn(roomIds, 150, (part, from, to) => db
         .from('availability')
         .select('room_id, date, status, booking:bookings(expires_at, status)')
-        .in('room_id', roomIds)
-        .gte('date', new Date().toISOString().split('T')[0]);
+        .in('room_id', part)
+        .gte('date', today).lt('date', addDays(today, CALENDAR_DAYS))
+        .order('date').order('room_id')
+        .range(from, to));
 
     // Filter out expired holds dynamically so the UI treats them as available immediately
     const now = new Date();
@@ -224,6 +233,16 @@ export default async function PropertyPage({ params }: Props) {
 
     const baseUrl = process.env.NEXT_PUBLIC_SITE_URL || 'https://9jarooms.com';
 
+    // Online booking: on for everyone once an admin switches it on; until then only admins see the
+    // form (to make one real test payment first). A listing with no address never takes money.
+    const onlineOpen = await onlineBookingOpen(db);
+    let viewerIsAdmin = false;
+    if (!onlineOpen) {
+        const { data: { user: viewer } } = await supabase.auth.getUser();
+        if (viewer) viewerIsAdmin = !!(await db.from('user_roles').select('role').eq('user_id', viewer.id).eq('role', 'admin').maybeSingle()).data;
+    }
+    const hasAddress = !!String(property.address || '').trim();
+
     return (
         <>
             <script
@@ -262,6 +281,8 @@ export default async function PropertyPage({ params }: Props) {
                     contactPhone={settings.contact_phone || '09067779344'}
                     contactWhatsapp={settings.contact_whatsapp || '09067779344'}
                     similarProperties={similarProperties || []}
+                    canBook={(onlineOpen || viewerIsAdmin) && hasAddress}
+                    onlineOpen={onlineOpen}
                 />
             </main>
         </>

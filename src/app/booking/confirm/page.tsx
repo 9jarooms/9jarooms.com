@@ -2,12 +2,19 @@
 
 import { Suspense, useEffect, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
-import { CheckCircle, MapPin, Calendar, XCircle, Loader2 } from 'lucide-react';
+import { CheckCircle, MapPin, Calendar, XCircle, Loader2, MessageCircle } from 'lucide-react';
 import Link from 'next/link';
 
 // Calendar dates (no timezone): 2026-10-26 must read as 26 Oct everywhere
 function fmtStayDate(d: string) {
     return new Date(String(d).slice(0, 10) + 'T00:00:00').toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
+}
+
+// The guest's own WhatsApp message to us, with everything we need to find their booking. It reaches
+// the team even when the email does not (a typo, a closed tab), and opens the chat so the reply with
+// the address goes straight through (audit 9 Dec, B3-03).
+function waLink(number: string, text: string) {
+    return `https://wa.me/${number.replace(/[^0-9]/g, '').replace(/^0/, '234')}?text=${encodeURIComponent(text)}`;
 }
 
 export default function BookingConfirmPage() {
@@ -42,6 +49,7 @@ function BookingConfirmContent() {
     const [status, setStatus] = useState<'loading' | 'success' | 'failed' | 'error' | 'refund'>('loading');
     const [booking, setBooking] = useState<any>(null);
     const [errorMsg, setErrorMsg] = useState('');
+    const [whatsapp, setWhatsapp] = useState('09067779344');
 
     useEffect(() => {
         if (!reference) {
@@ -60,6 +68,7 @@ function BookingConfirmContent() {
                 const result = await res.json();
 
                 if (!isMounted) return;
+                if (typeof result.whatsapp === 'string' && result.whatsapp) setWhatsapp(result.whatsapp);
 
                 if (res.ok && result.status === 'success') {
                     setBooking(result.booking);
@@ -128,8 +137,13 @@ function BookingConfirmContent() {
                                 <div>
                                     <h2 className="text-lg sm:text-xl font-bold text-gray-900 mb-2 sm:mb-4">What's Next?</h2>
                                     <p className="text-sm sm:text-base text-gray-600 mb-4 sm:mb-4">
-                                        We've sent a confirmation email{booking.guest_email ? <> to <strong>{booking.guest_email}</strong></> : null} with all the details.
+                                        {booking.guest_email ? <>We&apos;ve sent a confirmation email to <strong>{booking.guest_email}</strong> with all the details.</> : <>Your booking reference is <strong>{booking.paystack_reference}</strong>.</>}
                                     </p>
+                                    <a href={waLink(whatsapp, `Hi 9jaRooms, I just paid for my booking. Ref ${booking.paystack_reference || ''}, ${booking.guest_name || ''}, ${fmtStayDate(booking.check_in)} to ${fmtStayDate(booking.check_out)}. Please send me the address and check-in details.`)}
+                                        target="_blank" rel="noopener noreferrer"
+                                        className="mb-4 flex w-full items-center justify-center gap-2 rounded-xl bg-[#25D366] py-3 text-sm sm:text-base font-semibold text-white hover:bg-[#1ebe5d]">
+                                        <MessageCircle size={18} /> Get your address on WhatsApp
+                                    </a>
                                     <div className="bg-green-50 rounded-xl p-3 sm:p-4 border border-green-100">
                                         <h3 className="text-sm sm:text-base font-semibold text-green-900 mb-1 sm:mb-2">Check-in Instructions</h3>
                                         <p className="text-xs sm:text-sm text-green-800 leading-relaxed whitespace-pre-wrap">
@@ -147,7 +161,7 @@ function BookingConfirmContent() {
                                             </div>
                                             <div>
                                                 <p className="text-sm sm:text-base font-medium text-gray-900">{booking.property?.name}</p>
-                                                <p className="text-xs sm:text-sm text-gray-500 mt-0.5">{booking.property?.address}</p>
+                                                <p className="text-xs sm:text-sm text-gray-500 mt-0.5">{booking.property?.address || 'Tap "Get your address on WhatsApp" above and we will send it straight away.'}</p>
                                             </div>
                                         </div>
                                         
@@ -183,7 +197,12 @@ function BookingConfirmContent() {
                     {status === 'refund' && (
                         <div className="text-center py-10 px-6">
                             <h2 className="text-2xl font-bold text-gray-900 mb-3">We received your payment, but the room is no longer free</h2>
-                            <p className="text-gray-600 max-w-md mx-auto">Your payment came in after the time to pay had ended, and the room had already been booked. We are sorry. Our team has been alerted and will contact you on WhatsApp today to offer another room or refund you in full. You do not need to do anything.</p>
+                            <p className="text-gray-600 max-w-md mx-auto">Your payment came in after the time to pay had ended, and the room had already been booked. We are sorry. Our team has been alerted and will offer you another room or refund you in full today.</p>
+                            <a href={waLink(whatsapp, `Hi 9jaRooms, I paid${reference ? ` (ref ${reference})` : ''} but the page says the room is no longer free. Please help.`)}
+                                target="_blank" rel="noopener noreferrer"
+                                className="mx-auto mt-6 inline-flex items-center justify-center gap-2 rounded-xl bg-[#25D366] px-6 py-3 font-semibold text-white hover:bg-[#1ebe5d]">
+                                <MessageCircle size={18} /> Message us on WhatsApp now
+                            </a>
                         </div>
                     )}
                     {(status === 'failed' || status === 'error') && (
@@ -194,7 +213,12 @@ function BookingConfirmContent() {
                             <h1 className="text-xl md:text-2xl font-bold text-gray-900 mb-2 md:mb-3">
                                 {status === 'failed' ? 'Payment Failed' : 'Verification Issue'}
                             </h1>
-                            <p className="text-sm md:text-base text-gray-500 mb-6 md:mb-8 max-w-sm mx-auto">{errorMsg}</p>
+                            <p className="text-sm md:text-base text-gray-500 mb-4 max-w-sm mx-auto">{errorMsg}</p>
+                            <a href={waLink(whatsapp, `Hi 9jaRooms, I tried to pay for a booking${reference ? ` (ref ${reference})` : ''} and need help.`)}
+                                target="_blank" rel="noopener noreferrer"
+                                className="mb-6 md:mb-8 inline-flex items-center gap-2 rounded-full bg-[#25D366] px-5 py-2.5 text-sm font-semibold text-white">
+                                <MessageCircle size={16} /> Message us on WhatsApp
+                            </a>
                             <Link href="/properties" className="bg-gray-900 text-white px-6 md:px-8 py-2.5 md:py-3 rounded-full text-sm md:text-base font-medium hover:bg-gray-800 transition-colors">
                                 Return to Properties
                             </Link>
