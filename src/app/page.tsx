@@ -168,7 +168,7 @@ export default async function HomePage() {
                         <div className="flex flex-row md:flex-col gap-3 w-full md:w-auto shrink-0">
                             {[
                                 { value: '80%+', label: 'Average occupancy\nfor managed properties' },
-                                { value: '15%', label: 'Fee — no upfront\ncosts ever' },
+                                { value: '₦0', label: 'Upfront costs,\never' },
                             ].map(s => (
                                 <div key={s.value} className="flex-1 md:flex-none p-5 sm:p-6 border border-white/10 rounded-2xl bg-white/[0.04] md:min-w-[170px]">
                                     <p className="text-2xl sm:text-3xl font-bold text-white tabular-nums">{s.value}</p>
