@@ -16,8 +16,8 @@ import { Search, User } from 'lucide-react';
 export const revalidate = 300;
 
 const TRUST_ITEMS = [
-    '60+ Properties Across Abuja',
-    '80% Average Occupancy',
+    '80+ Rooms Across Abuja',
+    '90% Average Occupancy',
     'Instant Booking Confirmation',
     'Verified & Inspected Rooms',
     'Wuye · Wuse · Guzape · Asokoro · Garki',
@@ -131,8 +131,8 @@ export default async function HomePage() {
                 <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-10 py-10 md:py-14">
                     <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
                         {[
-                            { value: '60+', label: 'Properties Listed' },
-                            { value: '80%', label: 'Avg Occupancy' },
+                            { value: '80+', label: 'Rooms in Abuja' },
+                            { value: '90%', label: 'Avg Occupancy' },
                             { value: '4.8★', label: 'Guest Rating' },
                             { value: '2022', label: 'Serving Abuja Since' },
                         ].map((stat) => (
@@ -167,7 +167,7 @@ export default async function HomePage() {
 
                         <div className="flex flex-row md:flex-col gap-3 w-full md:w-auto shrink-0">
                             {[
-                                { value: '80%+', label: 'Average occupancy\nfor managed properties' },
+                                { value: '90%', label: 'Average occupancy\nfor managed properties' },
                                 { value: '₦0', label: 'Upfront costs,\never' },
                             ].map(s => (
                                 <div key={s.value} className="flex-1 md:flex-none p-5 sm:p-6 border border-white/10 rounded-2xl bg-white/[0.04] md:min-w-[170px]">
