@@ -5,6 +5,7 @@ import { confirmPaidBooking, announcePayment } from '@/lib/booking/payment-confi
 import { findClashes, clashText } from '@/lib/booking/conflicts';
 import { audit } from '@/lib/booking/crm-ops';
 import { pushToAdmins } from '@/lib/push';
+import { autoCheckoutWebsiteRooms } from '@/lib/booking/auto-checkout';
 
 // Cron: Expire unpaid bookings and holds once expires_at passes (HOLD_MINUTES)
 export const expirePendingBookings = (inngest as any).createFunction(
@@ -95,6 +96,12 @@ export const expirePendingBookings = (inngest as any).createFunction(
             console.warn('[expire] double-booking watch failed', (e as Error)?.message);
             return 0;
           }
+        });
+
+        // website rooms check their guests out on the day, after check-out time (owner, 18 Dec 2026)
+        await step.run('auto-checkout-website-rooms', async () => {
+            try { return await autoCheckoutWebsiteRooms(supabase); }
+            catch (e) { console.warn('[expire] auto check-out failed', (e as Error)?.message); return 0; }
         });
 
         if (expiredBookings.length === 0) {
