@@ -149,6 +149,9 @@ export default function LpBooking({ rooms, whatsapp, accent, accentDark, today, 
         return [...all].filter(d => sets.length > 0 && sets.every(s => s.has(d)))
             .map(d => ({ id: `lp:${d}`, room_id: 'lp', date: d, status: 'booked' as const, booking_id: null }));
     }, [unitSets]);
+    // every room of every kind, for the calendar: dark grey = all booked, light grey = some booked,
+    // and a stay can only run as long as ONE room stays free
+    const allUnits = useMemo(() => rooms.flatMap(r => r.units), [rooms]);
 
     // wake the server as the page opens, so the first real check is not the slow one
     useEffect(() => { fetch('/api/search?warm=1').catch(() => { }); }, []);
@@ -248,7 +251,7 @@ export default function LpBooking({ rooms, whatsapp, accent, accentDark, today, 
                 <p className="mt-1.5 text-[0.92rem] text-[#666]">Tap the day you arrive, then the day you leave.</p>
                 <div className="mt-4">
                     <BookingCalendar maxDaysAhead={CALENDAR_DAYS} selectedCheckIn={checkIn} selectedCheckOut={checkOut}
-                        availability={fullNights} onDateSelect={setDates} />
+                        availability={fullNights} rooms={allUnits} onDateSelect={setDates} />
                 </div>
                 <p className="mt-4 border-t border-[#eee] pt-4 text-center text-[0.95rem] text-[#555]">
                     Have a question first? <a href={waAsk} target="_blank" rel="noopener noreferrer" className="font-bold underline" style={{ color: accent }}>Chat with us on WhatsApp</a>
