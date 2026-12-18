@@ -2,7 +2,7 @@
 
 import { Suspense, useEffect, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
-import { CheckCircle, MapPin, Calendar, XCircle, Loader2, MessageCircle } from 'lucide-react';
+import { CheckCircle, MapPin, Calendar, XCircle, Loader2, MessageCircle, Phone } from 'lucide-react';
 import Link from 'next/link';
 
 // Calendar dates (no timezone): 2026-10-26 must read as 26 Oct everywhere
@@ -144,6 +144,19 @@ function BookingConfirmContent() {
                                         className="mb-4 flex w-full items-center justify-center gap-2 rounded-xl bg-[#25D366] py-3 text-sm sm:text-base font-semibold text-white hover:bg-[#1ebe5d]">
                                         <MessageCircle size={18} /> Get your address on WhatsApp
                                     </a>
+                                    {booking.caretaker?.phone && (
+                                        <div className="mb-4 rounded-xl border border-green-200 bg-green-50 p-3 sm:p-4">
+                                            <h3 className="text-sm sm:text-base font-semibold text-green-900">{booking.caretaker.name === '9jaRooms' ? 'Contact us' : 'Your caretaker'}</h3>
+                                            <p className="mt-0.5 text-base sm:text-lg font-bold text-gray-900">{booking.caretaker.name} · {booking.caretaker.phone}</p>
+                                            <p className="mt-1 text-xs sm:text-sm text-green-800 leading-relaxed">Call or WhatsApp for directions, your arrival time or any questions about the room.</p>
+                                            <div className="mt-3 flex flex-wrap gap-2">
+                                                <a href={`tel:${booking.caretaker.phone}`} className="inline-flex items-center gap-1.5 rounded-full bg-green-700 px-4 py-2 text-sm font-semibold text-white hover:bg-green-800"><Phone size={15} /> Call</a>
+                                                <a href={waLink(booking.caretaker.phone, `Hi${booking.caretaker.name === '9jaRooms' ? '' : ` ${booking.caretaker.name}`}, I just booked with 9jaRooms (${booking.guest_name || ''}, ${fmtStayDate(booking.check_in)} to ${fmtStayDate(booking.check_out)}).`)}
+                                                    target="_blank" rel="noopener noreferrer"
+                                                    className="inline-flex items-center gap-1.5 rounded-full bg-[#25D366] px-4 py-2 text-sm font-semibold text-white hover:bg-[#1ebe5d]"><MessageCircle size={15} /> WhatsApp</a>
+                                            </div>
+                                        </div>
+                                    )}
                                     <div className="bg-green-50 rounded-xl p-3 sm:p-4 border border-green-100">
                                         <h3 className="text-sm sm:text-base font-semibold text-green-900 mb-1 sm:mb-2">Check-in Instructions</h3>
                                         <p className="text-xs sm:text-sm text-green-800 leading-relaxed whitespace-pre-wrap">

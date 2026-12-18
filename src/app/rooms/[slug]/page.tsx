@@ -1,8 +1,8 @@
 import type { Metadata } from 'next';
-import { notFound } from 'next/navigation';
+import { notFound, permanentRedirect } from 'next/navigation';
 import Header from '@/components/Header';
 import { createAdminClient } from '@/lib/supabase/admin';
-import { loadGroup, loadGroups } from '@/lib/groups';
+import { loadGroup, loadGroups, findOldGroup } from '@/lib/groups';
 import GroupClient from './GroupClient';
 import { onlineBookingOpen } from '@/lib/booking/quote';
 
@@ -26,7 +26,12 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 export default async function GroupPage({ params }: Props) {
     const { slug } = await params;
     const data = await loadGroup(slug);
-    if (!data) notFound();
+    if (!data) {
+        // a link from before the names changed still opens the same rooms
+        const old = findOldGroup(await loadGroups(), slug);
+        if (!old) notFound();
+        permanentRedirect(`/rooms/${old.slug}`);
+    }
 
     const db = createAdminClient();
     const { data: settings } = await db.from('site_settings').select('key, value').in('key', ['contact_phone', 'contact_whatsapp']);

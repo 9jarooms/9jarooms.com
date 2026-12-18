@@ -48,7 +48,7 @@ export async function POST(request: NextRequest) {
         } else if (!alreadyPaid) {
             const [team, guest] = await Promise.all([
                 notifyTeamNewBooking(supabase, booking).catch(e => ({ sent: false, reason: e?.message } as any)),
-                notifyGuestBookingConfirmed(booking).catch(e => ({ sent: false, reason: e?.message } as any)),
+                notifyGuestBookingConfirmed(booking, supabase).catch(e => ({ sent: false, reason: e?.message } as any)),
                 notifyCaretakersPaid(supabase, booking.id).catch(() => null),
                 pushBooking(supabase, booking.id),
             ]);

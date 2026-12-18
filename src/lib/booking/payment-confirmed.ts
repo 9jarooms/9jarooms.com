@@ -5,6 +5,7 @@ import { reclaim, releaseClaim, roomsOfBooking, stayDates } from '@/lib/booking/
 import { findFreeUnits } from '@/lib/booking/room-types';
 import { websiteRoomIds } from '@/lib/booking/website-rooms';
 import { creditLink } from '@/lib/booking/booking-links';
+import { guestEmailHtml, caretakerFor, type Caretaker } from '@/lib/booking/guest-email';
 
 // Everything that must happen when Paystack says a booking is paid.
 // Called directly from the Paystack webhook and from /api/bookings/verify
@@ -318,50 +319,24 @@ export async function notifyTeamNewBooking(supabase: Db, booking: any): Promise<
     return { sent: true, to };
 }
 
-// Guest-facing confirmation with address, check-in instructions and rules.
-export async function notifyGuestBookingConfirmed(booking: any): Promise<{ sent: boolean; reason?: string }> {
+// Guest-facing confirmation: room, address, the caretaker to call, check-in and check-out times, house rules.
+export async function notifyGuestBookingConfirmed(booking: any, db?: Db): Promise<{ sent: boolean; reason?: string }> {
     const resend = resendClient();
     if (!resend) return { sent: false, reason: 'RESEND_API_KEY not set' };
     const to = booking.guest_email;
     if (!to || to.endsWith('@9jarooms.com') || !to.includes('@')) return { sent: false, reason: 'no guest email' };
 
-    const p = booking.property || {};
+    // the caretaker a guest of this listing calls (site settings); the email still goes without one
+    let caretaker: Caretaker | null = null;
+    try {
+        const { createAdminClient: admin } = await import('@/lib/supabase/server');
+        caretaker = await caretakerFor(db || admin(), booking.property);
+    } catch { /* no caretaker block */ }
     const { error } = await resend.emails.send({
         from: FROM,
         to: [to],
         subject: 'Booking Confirmed - 9jaRooms',
-        html: `
-<div style="font-family:-apple-system,Segoe UI,Roboto,sans-serif;max-width:600px;margin:0 auto;color:#374151">
-  <div style="text-align:center;margin-bottom:30px"><img src="${SITE}/WHITE.jpg" alt="9jaRooms" style="height:60px;width:auto"/></div>
-  <h1 style="color:#008737;text-align:center;margin-bottom:24px">Booking Confirmed!</h1>
-  <p style="font-size:16px">Hi <strong>${esc(booking.guest_name)}</strong>,</p>
-  <p style="font-size:16px">We are excited to host you at <strong>${esc(p.name)}</strong>.</p>
-  <div style="background:#f3f4f6;padding:24px;border-radius:12px;margin:24px 0">
-    <h3 style="margin-top:0;color:#111827">Booking Details</h3>
-    <table style="width:100%;border-collapse:collapse">
-      <tr><td style="padding:8px 0;color:#6b7280">Reference</td><td style="padding:8px 0;font-weight:bold;text-align:right">${esc(booking.paystack_reference)}</td></tr>
-      <tr><td style="padding:8px 0;color:#6b7280">Amount Paid</td><td style="padding:8px 0;font-weight:bold;text-align:right">${naira(booking.paid_so_far ?? booking.total_amount)}</td></tr>
-      <tr><td style="padding:8px 0;color:#6b7280">Check-in</td><td style="padding:8px 0;font-weight:bold;text-align:right">${fmtDate(booking.check_in)}${p.check_in_time ? ' (' + esc(p.check_in_time) + ')' : ''}</td></tr>
-      <tr><td style="padding:8px 0;color:#6b7280">Check-out</td><td style="padding:8px 0;font-weight:bold;text-align:right">${fmtDate(booking.check_out)}${p.check_out_time ? ' (' + esc(p.check_out_time) + ')' : ''}</td></tr>
-    </table>
-  </div>
-  <div style="margin-bottom:24px">
-    <h3 style="color:#111827;border-bottom:1px solid #e5e7eb;padding-bottom:8px">📍 Location</h3>
-    <p style="margin-top:8px;line-height:1.5;font-size:15px"><strong>${esc(p.name)}</strong><br/>${String(p.address || '').trim() ? esc(p.address) : 'We will send you the exact address on WhatsApp shortly.'}<br/>${esc([p.area, p.city, p.state].filter(Boolean).join(', '))}</p>
-  </div>
-  ${p.check_in_instructions ? `<div style="margin-bottom:24px"><h3 style="color:#111827;border-bottom:1px solid #e5e7eb;padding-bottom:8px">🔑 Check-in Instructions</h3><div style="background:#fff;border:1px solid #e5e7eb;padding:16px;border-radius:8px;font-size:14px;margin-top:8px;line-height:1.6;white-space:pre-line">${esc(p.check_in_instructions)}</div></div>` : ''}
-  ${p.house_rules ? `<div style="margin-bottom:24px"><h3 style="color:#111827;border-bottom:1px solid #e5e7eb;padding-bottom:8px">🏠 House Rules</h3><div style="background:#fff;border:1px solid #e5e7eb;padding:16px;border-radius:8px;font-size:14px;margin-top:8px;line-height:1.6;white-space:pre-line">${esc(p.house_rules)}</div></div>` : ''}
-  <div style="margin-bottom:24px;background:#0c1a0e;color:#fff;border-radius:12px;padding:16px 20px">
-    <p style="margin:0;font-weight:700;font-size:15px">Our promise: not happy with your room?</p>
-    <p style="margin:6px 0 0;font-size:14px;line-height:1.5;color:#d1fae5">Check the room when you arrive. If you are not happy, tell us within 1 hour of arriving and we will move you to another room or refund you in full.</p>
-  </div>
-  <p style="font-size:13px;color:#6b7280;margin:0 0 8px">Your booking terms: <a href="${SITE}/terms" style="color:#008737">${SITE.replace(/^https?:\/\//, '')}/terms</a></p>
-  <div style="margin-top:32px;padding-top:24px;border-top:1px solid #e5e7eb;font-size:14px;color:#4b5563">
-    <p style="margin:0;font-weight:600;color:#111827;font-size:16px">9jaRooms Host</p>
-    <p style="margin:0">Need help? Reply to this email.</p>
-  </div>
-  <div style="text-align:center;margin-top:32px;font-size:12px;color:#9ca3af"><p>&copy; ${new Date().getFullYear()} 9jaRooms. All rights reserved.</p></div>
-</div>`,
+        html: guestEmailHtml(booking, caretaker, SITE),
     });
     if (error) {
         console.error('[notifyGuestBookingConfirmed] Resend error:', error);
@@ -424,7 +399,7 @@ export async function announcePayment(supabase: Db, r: PaidBookingResult) {
         const [, , guest] = await Promise.all([
             pushBooking(supabase, r.booking.id),
             notifyTeamNewBooking(supabase, r.booking).catch(() => null),
-            notifyGuestBookingConfirmed(r.booking).catch(e => ({ sent: false, reason: e?.message } as { sent: boolean; reason?: string })),
+            notifyGuestBookingConfirmed(r.booking, supabase).catch(e => ({ sent: false, reason: e?.message } as { sent: boolean; reason?: string })),
             notifyCaretakersPaid(supabase, r.booking.id).catch(() => null),
         ]);
         if (guest) await alertGuestEmailNotSent(supabase, r.booking, guest);

@@ -11,6 +11,7 @@ import { readAllIn } from '@/lib/supabase/read-all';
 import { lagosToday } from '@/lib/booking/hold';
 import { addDays, CALENDAR_DAYS } from '@/lib/booking/limits';
 import { onlineBookingOpen } from '@/lib/booking/quote';
+import { publicPropertyName, publicDescription } from '@/lib/public-names';
 
 interface Props {
     params: Promise<{ id: string }>;
@@ -28,10 +29,13 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 
     if (!p) return {};
 
-    const title = `${p.name} in ${p.area}, ${p.city}`;
-    const description = p.description
-        ? p.description.slice(0, 160)
-        : `Book ${p.name} — a ${p.type?.toLowerCase() || 'shortlet'} in ${p.area}, Abuja. From ₦${p.price_per_night?.toLocaleString()} per night.`;
+    // guests see the area ("Area 2 Garki"), never the building or street, and never the team's own notes
+    const name = publicPropertyName(p);
+    const about = publicDescription(p.description);
+    const title = name.toLowerCase().includes(String(p.area || '').toLowerCase()) ? `${name}, ${p.city}` : `${name} in ${p.area}, ${p.city}`;
+    const description = about
+        ? about.slice(0, 160)
+        : `Book a ${p.type?.toLowerCase() || 'shortlet'} in ${p.area}, Abuja. From ₦${p.price_per_night?.toLocaleString()} per night.`;
     const image = p.thumbnail || p.images?.[0];
 
     return {
@@ -41,7 +45,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
             title,
             description,
             type: 'website',
-            images: image ? [{ url: image, alt: p.name }] : [],
+            images: image ? [{ url: image, alt: name }] : [],
         },
         twitter: {
             card: 'summary_large_image',
@@ -89,7 +93,11 @@ export default async function PropertyPage({ params }: Props) {
 
     // Strip private fields before passing to the browser: the address, arrival instructions and owner
     // details are only sent to a guest privately once they have paid
-    const { address: _addr, check_in_instructions: _ci, owner: _owner, owner_id: _oid, caretaker_id: _cid, ...safeProperty } = property as any;
+    const { address: _addr, check_in_instructions: _ci, owner: _owner, owner_id: _oid, caretaker_id: _cid, ...rest } = property as any;
+    // ...and what is left is named for guests: the area, not the building or street, and no team notes
+    const publicName = publicPropertyName(property);
+    const publicAbout = publicDescription(property.description);
+    const safeProperty = { ...rest, name: publicName, description: publicAbout };
 
     let { data: rooms } = await supabase
         .from('rooms')
@@ -258,8 +266,8 @@ export default async function PropertyPage({ params }: Props) {
                     __html: safeJsonLd({
                         "@context": "https://schema.org",
                         "@type": "LodgingBusiness",
-                        "name": property.name,
-                        "description": property.description || `Shortlet in ${property.area}, Abuja`,
+                        "name": publicName,
+                        "description": publicAbout || `Shortlet in ${property.area}, Abuja`,
                         "image": property.thumbnail || property.images?.[0],
                         "url": `${baseUrl}/property/${property.id}`,
                         "address": {
@@ -287,7 +295,7 @@ export default async function PropertyPage({ params }: Props) {
                     duplexData={duplexData}
                     contactPhone={settings.contact_phone || '09067779344'}
                     contactWhatsapp={settings.contact_whatsapp || '09067779344'}
-                    similarProperties={similarProperties || []}
+                    similarProperties={(similarProperties || []).map((s: any) => ({ ...s, name: publicPropertyName(s), ...('description' in s ? { description: publicDescription(s.description) } : {}) }))}
                     canBook={(onlineOpen || viewerIsAdmin) && hasAddress}
                     onlineOpen={onlineOpen}
                 />

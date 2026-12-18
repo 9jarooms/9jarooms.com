@@ -5,6 +5,8 @@ import { confirmPaidBooking, notifyTeamNewBooking, notifyGuestBookingConfirmed, 
 import { notifyCaretakersPaid } from '@/lib/booking/notify-caretakers';
 import { inngest } from '@/lib/inngest/client';
 import { pushBooking } from '@/lib/push';
+import { publicPropertyName } from '@/lib/public-names';
+import { caretakerFor } from '@/lib/booking/guest-email';
 
 // Called by /booking/confirm when Paystack redirects the guest back.
 // Verifies with Paystack and confirms the booking if the webhook has not
@@ -19,15 +21,22 @@ function publicView(b: any) {
     const lagosToday = new Date(Date.now() + 60 * 60 * 1000).toISOString().slice(0, 10);
     if (String(b.check_out).slice(0, 10) < lagosToday) {
         return { id: b.id, status: b.status, check_in: b.check_in, check_out: b.check_out, nights: b.nights, room: null,
-            property: { name: p.name, area: p.area, city: p.city } };
+            property: { name: publicPropertyName(p), area: p.area, city: p.city } };
     }
     return {
         id: b.id, status: b.status, check_in: b.check_in, check_out: b.check_out, nights: b.nights, total_amount: b.total_amount,
         guest_name: b.guest_name, guest_email: b.guest_email, paystack_reference: b.paystack_reference,
         room: b.room ? { name: b.room.name, unit_code: b.room.unit_code } : null,
-        property: { name: p.name, address: p.address, area: p.area, city: p.city, check_in_time: p.check_in_time, check_out_time: p.check_out_time,
+        property: { name: publicPropertyName(p), address: p.address, area: p.area, city: p.city, check_in_time: p.check_in_time, check_out_time: p.check_out_time,
             check_in_instructions: ['paid', 'checked_in', 'completed'].includes(b.status) ? p.check_in_instructions : null },
     };
+}
+
+// The caretaker to call, on the confirmation of a paid stay that is not over (never for an old reference).
+async function withCaretaker(supabase: ReturnType<typeof createAdminClient>, b: any) {
+    const view = publicView(b);
+    if (!view || !view.guest_name || !['paid', 'confirmed', 'checked_in'].includes(b.status)) return view;
+    return { ...view, caretaker: await caretakerFor(supabase, b.property) };
 }
 
 const tries = new Map<string, { count: number; resetAt: number }>();
@@ -75,7 +84,7 @@ export async function GET(request: NextRequest) {
 
         const whatsapp = await contactWhatsapp(supabase);
         if (['paid', 'checked_in', 'completed'].includes(booking.status)) {
-            return NextResponse.json({ status: 'success', booking: publicView(booking), whatsapp });
+            return NextResponse.json({ status: 'success', booking: await withCaretaker(supabase, booking), whatsapp });
         }
 
         const verification = await verifyPayment(reference);
@@ -99,7 +108,7 @@ export async function GET(request: NextRequest) {
         if (!alreadyPaid) {
             const [team, guest] = await Promise.all([
                 notifyTeamNewBooking(supabase, confirmed),
-                notifyGuestBookingConfirmed(confirmed),
+                notifyGuestBookingConfirmed(confirmed, supabase),
                 notifyCaretakersPaid(supabase, confirmed.id),
                 pushBooking(supabase, confirmed.id),
             ]);
@@ -129,7 +138,7 @@ export async function GET(request: NextRequest) {
         if (!updatedBooking || !['paid', 'confirmed', 'checked_in', 'completed'].includes(updatedBooking.status)) {
             return NextResponse.json({ status: 'pending', whatsapp });
         }
-        return NextResponse.json({ status: 'success', booking: publicView(updatedBooking), whatsapp });
+        return NextResponse.json({ status: 'success', booking: await withCaretaker(supabase, updatedBooking), whatsapp });
     } catch (error: any) {
         console.error('API /bookings/verify Error:', error);
         return NextResponse.json({ error: 'Could not check this payment right now. Please try again.' }, { status: 500 });

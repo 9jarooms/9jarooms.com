@@ -4,6 +4,7 @@ import { readAllIn } from '@/lib/supabase/read-all';
 import { lagosToday } from '@/lib/booking/hold';
 import { addDays, CALENDAR_DAYS } from '@/lib/booking/limits';
 import { websiteRoomIds } from '@/lib/booking/website-rooms';
+import { cleanTypeName, publicTitle } from '@/lib/public-names';
 
 // ROOM GROUPS — how the website sells rooms (owner decision, 9 Dec 2026).
 // A guest does not pick "room R3 for ₦25k"; they pick a GROUP: "Studio in Garki, ₦35,000".
@@ -30,9 +31,10 @@ export type GroupMember = {
 
 export type RoomGroup = {
     slug: string;
-    name: string;               // "Studio"
-    area: string;               // "Garki"
-    title: string;              // "Studio in Garki"
+    name: string;               // "Studio" (the room type's name without the area)
+    area: string;               // "Area 2 Garki"
+    title: string;              // "Studio in Area 2 Garki"
+    rawSlug: string;            // the address this group had before 18 Dec 2026 (old links still open)
     price: number;
     images: string[];
     includes: string[];         // what every room in the group has
@@ -67,8 +69,6 @@ async function loadPreview(): Promise<Preview | null> {
 export const slugify = (s: string) => s.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
 export const groupSlug = (area: string, name: string, price: number) => `${slugify(area)}-${slugify(name)}-${Math.round(price)}`;
 
-// "Studio" in "Garki" -> "Studio in Garki"; a name that already says the area is left alone.
-const titleOf = (name: string, area: string) => (name.toLowerCase().includes(area.toLowerCase()) ? name : `${name} in ${area}`);
 
 const cleanArea = (a: string | null | undefined) => {
     const v = (a || '').trim();
@@ -98,14 +98,16 @@ export async function loadGroups(): Promise<RoomGroup[]> {
             if (!t.is_active || hide.has(t.id)) continue;
             const unitIds = ((p.rooms || []) as any[]).filter(r => r.is_active && r.room_type_id === t.id && (!only || only.has(r.id))).map(r => r.id);
             if (unitIds.length === 0) continue;
-            const name = (preview?.types?.[t.id]?.name || t.name || '').trim();
+            const rawName = (preview?.types?.[t.id]?.name || t.name || '').trim();
             const price = Number(t.price_per_night);
-            if (!name || !(price > 0)) continue;
+            if (!rawName || !(price > 0)) continue;
+            // guests see "Studio in Area 2 Garki": the type's name without the area, then the area
+            const name = cleanTypeName(rawName, area);
             const slug = groupSlug(area, name, price);
             let g = map.get(slug);
             if (!g) {
                 g = {
-                    slug, name, area, title: titleOf(name, area), price, images: [], includes: [], summary: null,
+                    slug, name, area, title: publicTitle(rawName, area), rawSlug: `${slugify(rawName)}-${Math.round(price)}`, price, images: [], includes: [], summary: null,
                     maxGuests: null, rooms: 0, buildings: 0, members: [], live: false, _amen: [], _imgs: [],
                 };
                 map.set(slug, g);
@@ -135,9 +137,17 @@ export async function loadGroups(): Promise<RoomGroup[]> {
         groups.push(clean);
     }
     // areas in a fixed, familiar order, then cheapest first inside an area
-    const areaOrder = ['Garki', 'Kaura', 'Wuye', 'Wuse 2', 'Wuse'];
+    const areaOrder = ['Area 2 Garki', 'Area 3 Garki', 'Garki', 'Kaura', 'Wuye', 'Wuse 2', 'Wuse'];
     const rank = (a: string) => { const i = areaOrder.indexOf(a); return i === -1 ? 99 : i; };
     return groups.sort((a, b) => rank(a.area) - rank(b.area) || a.area.localeCompare(b.area) || b.price - a.price);
+}
+
+// A link made before the names changed ("garki-studio-garki-35000", "garki-studio-room-wuye-40000"):
+// the group whose old name and price it ends with, the one on the website first.
+export function findOldGroup(groups: RoomGroup[], slug: string): RoomGroup | null {
+    const ends = (tail: string) => slug === tail || slug.endsWith(`-${tail}`);
+    const hits = groups.filter(g => ends(g.rawSlug) || ends(`${slugify(g.name)}-${Math.round(g.price)}`));
+    return hits.find(g => g.live) || hits[0] || null;
 }
 
 export async function loadGroup(slug: string) {

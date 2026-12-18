@@ -33,7 +33,10 @@ export const AREAS: Record<string, AreaInfo> = {
 
 export const areaInfo = (area: string | null | undefined): AreaInfo | null => {
     const k = (area || '').trim().toLowerCase();
-    return AREAS[k] || null;   // an area we have no point for gets no circle (never a guess)
+    if (AREAS[k]) return AREAS[k];
+    // "Area 2 Garki" and "Area 3 Garki" are inside Garki: show the Garki neighbourhood
+    const part = Object.keys(AREAS).find(x => new RegExp(`(^|\\s)${x}($|\\s)`).test(k));
+    return part ? AREAS[part] : null;   // an area we have no point for gets no circle (never a guess)
 };
 
 // "About 10 min (4 km) to the Central Area"
