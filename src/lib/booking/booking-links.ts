@@ -10,7 +10,7 @@ import { applyDiscount } from '@/lib/booking/limits';
 // and they get a short link (9jarooms.com/b/CODE) to send the guest. When the guest pays, the booking
 // is credited to whoever made the link (bookings.created_by), so it lands in their My earnings.
 //
-// A link holds nothing: the room is held the moment a guest starts paying (30 minutes), and the calendar
+// A link holds nothing: the room is held the moment a guest starts paying (20 minutes), and the calendar
 // (one row per room and night) lets only one guest have it. Links live in audit_log, no new tables:
 //   booking_link       the link: who made it, which room, which dates
 //   booking_link_used  the website booking made from it

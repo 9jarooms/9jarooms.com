@@ -357,7 +357,7 @@ export default function LpBooking({ rooms, whatsapp, accent, accentDark, today, 
                                                     style={{ background: accent, boxShadow: `0 5px 0 ${accentDark}` }}>
                                                     {busy ? 'Opening payment…' : `Pay ${naira(withFee(total))} securely`}
                                                 </button>
-                                                <p className="text-center text-[0.82rem] leading-snug text-[#777]">Paid through Paystack. Your room is held for 30 minutes while you pay. You get the address and your caretaker&apos;s number straight after. By paying you agree to our <a href="/terms" target="_blank" className="underline">booking terms</a>.</p>
+                                                <p className="text-center text-[0.82rem] leading-snug text-[#777]">Paid through Paystack. Your room is held for 20 minutes while you pay. You get the address and your caretaker&apos;s number straight after. By paying you agree to our <a href="/terms" target="_blank" className="underline">booking terms</a>.</p>
                                             </div>
                                         ) : (
                                             <div className="mt-4">

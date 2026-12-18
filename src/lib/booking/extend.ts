@@ -173,7 +173,7 @@ export async function startExtension(db: Db, stay: Stay, nights: number, opts: {
     { ok: true; booking: { id: string; paystack_reference: string; total_amount: number; expires_at: string }; quote: Extract<ExtensionQuote, { sameRoom: true }> }
     | { ok: false; status: number; error: string; quote?: ExtensionQuote }> {
     const key = `${EXT_PREFIX}${stay.id}`;
-    // no stay can tie its room up with endless unpaid tries (each holds the nights for 30 minutes)
+    // no stay can tie its room up with endless unpaid tries (each holds the nights for 20 minutes)
     const since = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
     const { count: tries } = await db.from('audit_log').select('id', { count: 'exact', head: true })
         .eq('action', 'extension_started').eq('detail->>of', stay.id).gte('at', since);
