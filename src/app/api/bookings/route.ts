@@ -119,13 +119,14 @@ async function overHoldLimit(supabase: AdminClient, net: string | null, mode: st
 // upTo = a booking just made: only checkouts that started before it are counted, so of two guests who
 // tap Pay at the same instant the first always goes through (they used to turn each other away).
 async function openWebsiteHolds(supabase: AdminClient, scope: { roomTypeId: string } | { propertyId: string }, checkIn: string, checkOut: string, upTo?: { id: string; created_at: string }) {
-    let q = supabase.from('bookings').select('id, created_at')
+    let q = supabase.from('bookings').select('id, created_at, client_request_id')
         .is('created_by', null).eq('status', 'pending').gt('expires_at', new Date().toISOString())
         .not('client_ip', 'is', null).lt('check_in', checkOut).gt('check_out', checkIn);
     q = 'roomTypeId' in scope ? q.eq('room_type_id', scope.roomTypeId).eq('booking_mode', 'single') : q.eq('property_id', scope.propertyId).neq('booking_mode', 'single');
     const { data } = await q;
     const before = (b: { id: string; created_at: string }) => !upTo || (b.id !== upTo.id && (b.created_at < upTo.created_at || (b.created_at === upTo.created_at && b.id < upTo.id)));
-    return (data || []).filter(before).length;
+    // a staying guest's own extension holds only their own room: it never counts against new guests
+    return (data || []).filter(b => !String(b.client_request_id || '').startsWith('ext:')).filter(before).length;
 }
 const BUSY_MESSAGE = 'Other guests are paying for this room type right now. Please try again in a few minutes, or message us on WhatsApp.';
 const CLOSED_MESSAGE = 'Online booking opens soon. Message us on WhatsApp and we will book you in straight away.';
@@ -313,6 +314,8 @@ export async function POST(request: NextRequest) {
             if (bookingSource === 'maintenance' || body.bookingType === 'maintenance') { bookingSource = 'maintenance'; body.bookingType = 'maintenance'; }
         }
 
+        // "ext:" marks a guest's own online extension (lib/booking/extend.ts): never a staff request id
+        if (body.requestId?.startsWith('ext:')) body.requestId = null;
         // the same request arriving twice (signal dropped, button tapped again) returns the first booking
         if (isInternalBooking && body.requestId) {
             const { data: same } = await supabase.from('bookings').select('id, status, expires_at, room_id, total_amount, guest_name, check_in, check_out, nights').eq('client_request_id', body.requestId).maybeSingle();
@@ -330,8 +333,18 @@ export async function POST(request: NextRequest) {
             }
         }
         // the staff member's booking link this guest opened: in the page address, else remembered on their phone
-        const link: BookingLink | null = isInternalBooking ? null
+        let link: BookingLink | null = isInternalBooking ? null
             : await findLink(supabase, body.linkCode) || await findLink(supabase, request.cookies.get(LINK_COOKIE)?.value);
+        // a guest staying on (their room was taken, so the extend page sent them here) is an extension:
+        // nobody earns commission on it (owner, 18 Dec 2026)
+        if (link && guestPhone) {
+            const p10 = guestPhone.replace(/\D/g, '').slice(-10);
+            if (p10.length === 10) {
+                const { data: staying } = await supabase.from('bookings').select('guest_phone')
+                    .in('status', ['confirmed', 'paid', 'checked_in', 'completed']).eq('check_out', checkIn).limit(500);
+                if ((staying || []).some(b => String(b.guest_phone || '').replace(/\D/g, '').slice(-10) === p10)) link = null;
+            }
+        }
         // WEBSITE ROOMS (pilot, 14 Dec): ticked rooms are sold only on the website. Staff get the guest's
         // booking link instead; an admin may still book one (moving a guest, a real exception), and a
         // maintenance block is never a sale.

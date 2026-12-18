@@ -9,6 +9,7 @@ const UNIQUE: Record<string, (r: Row) => string | null> = {
     availability: r => `${r.room_id}|${r.date}`,
     booking_payments: r => r.paystack_reference || null,
     transactions: r => r.paystack_reference || null,
+    bookings: r => r.client_request_id || null,
 };
 
 export function fakeDb(seed: Record<string, Row[]>, pause = true) {

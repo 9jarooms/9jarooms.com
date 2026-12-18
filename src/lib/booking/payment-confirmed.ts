@@ -5,6 +5,7 @@ import { reclaim, releaseClaim, roomsOfBooking, stayDates } from '@/lib/booking/
 import { findFreeUnits } from '@/lib/booking/room-types';
 import { websiteRoomIds } from '@/lib/booking/website-rooms';
 import { creditLink } from '@/lib/booking/booking-links';
+import { isExtension, extensionPaid } from '@/lib/booking/extend';
 import { guestEmailHtml, guestEmailText, caretakerFor, type Caretaker } from '@/lib/booking/guest-email';
 
 // Everything that must happen when Paystack says a booking is paid.
@@ -216,6 +217,13 @@ export async function confirmPaidBooking(supabase: Db, input: {
             await supabase.from('transactions').insert({ paystack_reference: input.reference, paystack_event: 'charge.success', amount: paid, currency: 'NGN', status: 'success', booking_id: booking.id, raw_payload: trimPayload(input.raw) });
             return { booking: { ...booking, status: 'cancelled' }, alreadyPaid: false, refundNeeded: true };
         }
+        // extra nights a guest bought on the extend page: note it on their first booking, and hand the
+        // stay over now if they are already on their old check-out day (see lib/booking/extend.ts)
+        if (isExtension(booking)) {
+            booking.extension = await extensionPaid(supabase, booking);
+            const { data: now } = await supabase.from('bookings').select('status').eq('id', booking.id).maybeSingle();
+            if (now?.status) booking.status = now.status;
+        }
     }
 
     // the staff member whose booking link this guest used: the booking is theirs from here (My earnings)
@@ -280,10 +288,11 @@ export async function notifyTeamNewBooking(supabase: Db, booking: any): Promise<
     const { error } = await resend.emails.send({
         from: FROM,
         to,
-        subject: `New booking · ${p.name} · Unit ${unit} · ${fmtDate(booking.check_in)}`,
+        subject: `${booking.extension ? 'Stay extended' : 'New booking'} · ${p.name} · Unit ${unit} · ${fmtDate(booking.check_in)}`,
         html: `
 <div style="font-family:-apple-system,Segoe UI,Roboto,sans-serif;max-width:600px;margin:0 auto;color:#111827">
-  <h2 style="color:#008737;margin:0 0 4px">A room has just been booked and paid</h2>
+  <h2 style="color:#008737;margin:0 0 4px">${booking.extension ? 'A guest has extended their stay and paid' : 'A room has just been booked and paid'}</h2>
+  ${booking.extension ? `<p style="margin:0 0 12px;color:#111827">Same guest, same room: they stay on from ${fmtDate(booking.check_in)} to ${fmtDate(booking.check_out)}${booking.extension.parentReference ? ` (first booking ${esc(booking.extension.parentReference)})` : ''}. The app moves them onto the new booking by itself on their old check-out day.</p>` : ''}
   <p style="margin:0 0 20px;color:#6b7280">${esc(p.name)} · Unit ${esc(unit)}${esc(roomType)}</p>
 
   <div style="background:#ecfdf5;border:1px solid #a7f3d0;border-radius:12px;padding:16px 20px;margin-bottom:16px">
@@ -335,7 +344,7 @@ export async function notifyGuestBookingConfirmed(booking: any, db?: Db): Promis
     const { error } = await resend.emails.send({
         from: FROM,
         to: [to],
-        subject: 'Booking Confirmed - 9jaRooms',
+        subject: booking.extension ? 'Stay Extended - 9jaRooms' : 'Booking Confirmed - 9jaRooms',
         html: guestEmailHtml(booking, caretaker, SITE),
         text: guestEmailText(booking, caretaker, SITE),
     });

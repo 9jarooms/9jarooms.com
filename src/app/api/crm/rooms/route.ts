@@ -106,6 +106,12 @@ export async function DELETE(request: NextRequest) {
     const body = await request.json().catch(() => ({}));
     const ids = z.array(z.string().uuid()).min(1).max(100).safeParse(body.roomIds);
     if (!ids.success) return NextResponse.json({ error: 'Pick the rooms to remove' }, { status: 400 });
+    // a website room removed and added back under a new code would quietly leave the website list and
+    // become sellable by hand (review 18 Dec): only an admin removes one
+    if (auth.role !== 'admin') {
+        const web = await websiteRoomIds(supabase);
+        if (web && ids.data.some(id => web.has(id))) return NextResponse.json({ error: 'Website rooms can only be removed by an admin.' }, { status: 403 });
+    }
 
     const today = new Date(Date.now() + 60 * 60 * 1000).toISOString().slice(0, 10);   // Lagos
     const { data: rooms } = await supabase.from('rooms').select('id, unit_code, name, room_type_id').in('id', ids.data);

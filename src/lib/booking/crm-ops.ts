@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import type { createAdminClient } from '@/lib/supabase/server';
 import { reclaim, roomsOfBooking, stayDates, lagosToday, overstayRooms, claimDates, guestsInside } from '@/lib/booking/hold';
-import { websiteRoomIds, websiteOnlyRefusal } from '@/lib/booking/website-rooms';
+import { websiteRoomIds, websiteOnlyRefusal, siteUrl } from '@/lib/booking/website-rooms';
 import { pushToAdmins } from '@/lib/push';
 import { displayName } from '@/lib/staff-names';
 
@@ -219,6 +219,13 @@ export function statusChangeRefused(booking: { status: string; check_in: string 
     return `A booking that is ${STATUS_WORD[booking.status] || booking.status} cannot be made ${STATUS_WORD[to] || to}. Ask an admin if this needs correcting.`;
 }
 const DEAD = ['cancelled', 'no_show', 'expired', 'completed'];
+
+// Is any room of this booking a website room?
+async function inWebsiteRoom(supabase: Db, booking: { id: string; room_id: string }) {
+    const web = await websiteRoomIds(supabase);
+    if (!web?.size) return false;
+    return (await roomsOfBooking(supabase, booking)).some(r => web.has(r));
+}
 const BOOKING_SOURCES = ['website', 'whatsapp', 'phone', 'walk_in', 'referral', 'booking_com', 'airbnb', 'other', 'caretaker', 'operator', 'maintenance'];
 
 export async function updateBooking(supabase: Db, id: string, body: BookingUpdate, actorId?: string, role?: string): Promise<OpsResult<{ success: true; booking?: any; unchanged?: boolean }>> {
@@ -234,6 +241,12 @@ export async function updateBooking(supabase: Db, id: string, body: BookingUpdat
     if (body.status && body.status !== booking.status) {
         const why = statusChangeRefused(booking, body.status, role, lagosToday());
         if (why) return fail(why, 409);
+        // a website room is only ever confirmed by its online payment: staff cannot turn an unpaid,
+        // expired or cancelled checkout (a guest's extension included) into a stay by hand (review 18 Dec)
+        if (role !== 'admin' && ['confirmed', 'checked_in'].includes(body.status) && ['pending', 'expired', 'cancelled', 'no_show'].includes(booking.status)
+            && await inWebsiteRoom(supabase, booking)) {
+            return fail('This is a website room: it is confirmed only when the guest pays online. Ask an admin if something went wrong.', 403);
+        }
     }
 
     const update: Record<string, unknown> = {};
@@ -293,11 +306,23 @@ export async function updateBooking(supabase: Db, id: string, body: BookingUpdat
             // An admin may (a guest moved because of a problem); a guest who wants more nights books them online.
             const webOnly = await websiteRoomIds(supabase);
             const intoWeb = roomId !== booking.room_id && webOnly?.has(roomId);
-            // more nights than before in a website room (moving the dates, early check-in and a guest
-            // already in the room staying on are fine: no new guest is sold a website room)
-            const longerInWeb = dates.length > Number(booking.nights) && !earlyCheckIn && booking.status !== 'checked_in'
+            // more nights than before in a website room (moving the dates is fine). A guest already in the
+            // room who stays on pays for it themselves on the extend page (owner, 18 Dec 2026: staff have
+            // nothing to do with extensions in website rooms, and earn nothing on them). A stay whose
+            // check-out has already passed can still be caught up to today by staff, since the extend
+            // page only takes current stays.
+            // (catching up only reaches today: the nights the guest has already stayed, never future ones)
+            const catchUp = booking.status === 'checked_in' && booking.check_out < today && checkOut <= today && checkIn === booking.check_in;
+            const longerInWeb = dates.length > Number(booking.nights) && !catchUp
                 && (rooms.length > 1 ? rooms : [roomId]).some(r => webOnly?.has(r));
+            if (webOnly && earlyCheckIn && longerInWeb) {
+                return fail('Checking in before the booked date adds a night to a website room. The guest books that night online, or ask an admin.', 409);
+            }
             if (webOnly && (intoWeb || longerInWeb)) {
+                if (!intoWeb && (['confirmed', 'paid', 'checked_in'].includes(booking.status) || (booking.status === 'completed' && booking.check_out === today)) && booking.paystack_reference) {
+                    const extendLink = `${siteUrl()}/extend?ref=${encodeURIComponent(booking.paystack_reference)}`;
+                    return fail(`This is a website room: the guest extends and pays online. Send them this link (they enter their phone number): ${extendLink}`, 409);
+                }
                 const extra = longerInWeb && !intoWeb ? booking.check_out : checkIn;
                 const refusal = await websiteOnlyRefusal(supabase, roomId, extra, checkOut);
                 return fail(intoWeb ? refusal.error
@@ -483,7 +508,7 @@ export type PaymentInput = z.infer<typeof paymentSchema>;
 export async function recordPayment(supabase: Db, id: string, input: PaymentInput, recordedBy: string, role?: string): Promise<OpsResult<{ success: true; payment: any; paid: number; warning?: string }>> {
     const { data: booking } = await supabase
         .from('bookings')
-        .select('id, status, total_amount, room_id, check_in, check_out')
+        .select('id, status, total_amount, room_id, check_in, check_out, booking_source')
         .eq('id', id)
         .single();
     if (!booking) return fail('Booking not found', 404);
@@ -518,6 +543,12 @@ export async function recordPayment(supabase: Db, id: string, input: PaymentInpu
     }
     if (['cancelled', 'no_show'].includes(booking.status) && input.amount > 0) {
         return fail('This booking is cancelled. Restore it (or make a new booking) before taking money for it.', 409);
+    }
+    // a maintenance block is not a stay: money on it would be a hidden sale (review 18 Dec)
+    if (booking.booking_source === 'maintenance' && input.amount > 0) return fail('This is a maintenance block, not a booking. Money cannot be recorded on it.', 409);
+    // an unpaid website checkout is paid online only (it would otherwise become a stay sold by hand)
+    if (role !== 'admin' && input.amount > 0 && ['pending', 'expired'].includes(booking.status) && await inWebsiteRoom(supabase, booking)) {
+        return fail('This is a website room: the guest pays online with their link. Ask an admin if they paid another way.', 403);
     }
 
 

@@ -3,6 +3,7 @@ import { websiteRoomIds } from '@/lib/booking/website-rooms';
 import { lagosToday } from '@/lib/booking/hold';
 import { audit } from '@/lib/booking/crm-ops';
 import { pushToStaff } from '@/lib/push';
+import { paidExtensionOf, handOverToExtension } from '@/lib/booking/extend';
 
 // AUTOMATIC CHECK-OUT FOR WEBSITE ROOMS (owner, 18 Dec 2026): the website keeps its own rooms up to date,
 // so staff no longer tap "Check out" for them. On a guest's check-out day, once the building's check-out
@@ -63,6 +64,20 @@ export async function autoCheckoutWebsiteRooms(supabase: Db, now = new Date()): 
 
     let done = 0;
     for (const b of dueNow(rows, web, roomsOf, lagosMinutesNow(now))) {
+        // the guest paid to stay on (extend page): out of this booking, into the extension, room kept
+        const ext = await paidExtensionOf(supabase, b);
+        if (ext) {
+            if (await handOverToExtension(supabase, { id: b.id, status: 'checked_in' }, ext, now)) {
+                const where = `${b.room?.unit_code || b.room?.name || ''}${b.property?.name ? `, ${b.property.name}` : ''}`;
+                await pushToStaff(supabase, {
+                    title: 'Guest staying on (extended online)',
+                    body: `${b.guest_name} · ${where}: paid to stay until ${ext.check_out}. Nothing to do: they are checked in on the new booking.`,
+                    url: '/dashboard', tag: `auto-checkout-${b.id}`,
+                }).catch(() => null);
+                done++;
+            }
+            continue;
+        }
         // only if still checked in with the same date (staff may have extended them a moment ago)
         const { data: moved } = await supabase.from('bookings')
             .update({ status: 'completed', checked_out_at: now.toISOString() })
@@ -73,7 +88,7 @@ export async function autoCheckoutWebsiteRooms(supabase: Db, now = new Date()): 
         const where = `${b.room?.unit_code || b.room?.name || ''}${b.property?.name ? `, ${b.property.name}` : ''}`;
         await pushToStaff(supabase, {
             title: 'Checked out automatically',
-            body: `${b.guest_name} · ${where}. The room is back on the website. Still staying? Extend them in the app now.`,
+            body: `${b.guest_name} · ${where}. The room is back on the website. Still staying? They can extend online: tap Extend in the app to get their link.`,
             url: '/dashboard', tag: `auto-checkout-${b.id}`,
         }).catch(() => null);
         done++;

@@ -215,7 +215,7 @@ export default function BookingSheet({ bookingId, role, today, onClose, onChange
             right={<StatusPill status={b.status} />}
             onClose={onClose}
         >
-            {error && <p className="text-[13px] text-red-600 bg-red-50 rounded-xl px-3 py-2">{error}</p>}
+            {error && <ErrorWithLink error={error} guestPhone={b.guest_phone} />}
 
             {/* money strip */}
             <div className="grid grid-cols-3 rounded-2xl border border-gray-200 divide-x divide-gray-200 text-center overflow-hidden">
@@ -434,5 +434,29 @@ function Row({ onClick, icon, label, open }: { onClick: () => void; icon: ReactN
             <span className="flex-1 text-left">{label}</span>
             {open ? <ChevronUp size={16} className="text-gray-400" /> : <ChevronDown size={16} className="text-gray-400" />}
         </button>
+    );
+}
+
+// An error that carries a link for the guest (a website room: the extend or booking link): copy it,
+// or open WhatsApp with the guest and the message ready.
+function ErrorWithLink({ error, guestPhone }: { error: string; guestPhone?: string | null }) {
+    const [copied, setCopied] = useState(false);
+    const link = error.match(/https?:\/\/\S+/)?.[0]?.replace(/[.,)]+$/, '');
+    if (!link) return <p className="text-[13px] text-red-600 bg-red-50 rounded-xl px-3 py-2">{error}</p>;
+    const extend = link.includes('/extend');
+    const text = extend
+        ? `Hello, to extend your stay please use this link. Enter your phone number and pay for the extra nights online: ${link}`
+        : `Hello, please book and pay for the room here: ${link}`;
+    const digits = String(guestPhone || '').replace(/\D/g, '');
+    const wa = `https://wa.me/${digits ? (digits.startsWith('0') ? '234' + digits.slice(1) : digits) : ''}?text=${encodeURIComponent(text)}`;
+    return (
+        <div className="text-[13px] text-amber-900 bg-amber-50 rounded-xl px-3 py-2.5 space-y-2">
+            <p>{error.replace(link, '').replace(/[:\s]+$/, '')}.</p>
+            <div className="flex gap-2">
+                <button type="button" onClick={async () => { try { await navigator.clipboard.writeText(link); setCopied(true); } catch { /* ignore */ } }}
+                    className="rounded-lg bg-white border border-amber-200 px-3 py-1.5 font-semibold">{copied ? 'Copied' : 'Copy link'}</button>
+                <a href={wa} target="_blank" rel="noopener noreferrer" className="rounded-lg bg-green-700 text-white px-3 py-1.5 font-semibold">Send on WhatsApp</a>
+            </div>
+        </div>
     );
 }
