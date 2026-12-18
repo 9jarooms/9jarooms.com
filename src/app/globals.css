@@ -224,8 +224,15 @@ h6 {
 
 .calendar-day-booked {
   color: var(--gray-400);
-  background: var(--gray-50);
+  background: #d1d5db;
   box-shadow: inset 0 0 8px rgba(0, 0, 0, 0.03);
+}
+
+/* some rooms of the type are booked that night, others are still free (still bookable) */
+.calendar-day-partial {
+  color: var(--gray-700);
+  background: #f3f4f6;
+  box-shadow: inset 0 0 0 1px #e5e7eb;
 }
 
 .calendar-day-checkout-only {

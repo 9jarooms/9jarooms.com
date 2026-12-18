@@ -75,6 +75,7 @@ interface Props {
     rooms: Room[];
     availability: Availability[];
     unavailable?: string[];
+    typeRoomNights?: Record<string, string[][]>;   // pooled types: each room's booked nights (no ids)
     isApartment?: boolean;
     wholeApartmentPrice?: number | null;
     twoBedPrice?: number | null;
@@ -92,7 +93,7 @@ interface Props {
     onlineOpen?: boolean;
 }
 
-export default function PropertyDetailClient({ property, rooms, availability, unavailable = [], isApartment = false, wholeApartmentPrice = null, twoBedPrice = null, duplexData = null, contactPhone, contactWhatsapp, similarProperties = [], canBook = false, onlineOpen = false }: Props) {
+export default function PropertyDetailClient({ property, rooms, availability, unavailable = [], typeRoomNights = {}, isApartment = false, wholeApartmentPrice = null, twoBedPrice = null, duplexData = null, contactPhone, contactWhatsapp, similarProperties = [], canBook = false, onlineOpen = false }: Props) {
     const router = useRouter();
     const [selectedRoom, setSelectedRoom] = useState<Room | null>(rooms.length === 1 && !isApartment ? rooms[0] : null);
     const [selectedOptionKey, setSelectedOptionKey] = useState<string | null>(null);
@@ -814,6 +815,7 @@ export default function PropertyDetailClient({ property, rooms, availability, un
                                 <BookingCalendar
                                     maxDaysAhead={CALENDAR_DAYS}
                                     availability={roomAvailability}
+                                    rooms={typeRoomNights[selectedRoom.id]}
                                     onDateSelect={handleDateSelect}
                                     selectedCheckIn={checkIn}
                                     selectedCheckOut={checkOut}

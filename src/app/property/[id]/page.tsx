@@ -176,6 +176,8 @@ export default async function PropertyPage({ params }: Props) {
         }
     }
 
+    // pooled room types: the booked nights of each room of the type (no ids), for the calendar
+    const typeRoomNights: Record<string, string[][]> = {};
     if (roomTypes && roomTypes.length > 0 && rooms && rooms.length > 0) {
         const unitsByType = new Map<string, string[]>();
         for (const r of rooms as any[]) {
@@ -200,6 +202,7 @@ export default async function PropertyPage({ params }: Props) {
                     pooledAvailability.push({ room_id: type.id, date, status: 'booked', booking_id: null });
                 }
             }
+            typeRoomNights[type.id] = unitIds.map((u) => allDates.filter((d) => blockedByUnitDate.has(`${u}|${d}`)).sort());
         }
 
         // The type IS the room, as far as the guest UI is concerned.
@@ -289,6 +292,7 @@ export default async function PropertyPage({ params }: Props) {
                     rooms={rooms || []}
                     availability={availability || []}
                     unavailable={unavailable}
+                    typeRoomNights={typeRoomNights}
                     isApartment={!!property.is_apartment}
                     wholeApartmentPrice={property.whole_apartment_price ?? null}
                     twoBedPrice={property.two_bed_price ?? null}

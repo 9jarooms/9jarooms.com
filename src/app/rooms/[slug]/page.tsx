@@ -45,6 +45,7 @@ export default async function GroupPage({ params }: Props) {
                 group={data.group}
                 others={data.others.slice(0, 4)}
                 fullNights={data.fullNights}
+                roomNights={data.roomNights}
                 contactPhone={s.contact_phone || '09067779344'}
                 contactWhatsapp={s.contact_whatsapp || s.contact_phone || '09067779344'}
                 online={online}

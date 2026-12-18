@@ -27,6 +27,9 @@ interface CalendarProps {
     minimumStay?: number;
     // public pages: dates further ahead than the availability the page has read are not offered
     maxDaysAhead?: number;
+    // pooled room types / room groups: the booked nights of EACH room (no ids). A night is grey when every
+    // room is booked, light grey when only some are; a stay may only run as long as ONE room stays free.
+    rooms?: string[][];
 }
 
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -38,6 +41,7 @@ export default function BookingCalendar({
     selectedCheckOut: externalCheckOut,
     minimumStay = 1,
     maxDaysAhead,
+    rooms,
 }: CalendarProps) {
     const [currentMonth, setCurrentMonth] = useState(new Date());
     const [checkIn, setCheckIn] = useState<Date | null>(externalCheckIn || null);
@@ -61,6 +65,29 @@ export default function BookingCalendar({
         });
         return map;
     }, [availability]);
+
+    // per-room booked nights (pooled types): which nights are partly booked, and how far a stay can run
+    const roomSets = useMemo(() => (rooms && rooms.length > 0 ? rooms.map(r => new Set(r)) : null), [rooms]);
+    const isPartlyBooked = (date: Date): boolean => {
+        if (!roomSets) return false;
+        const d = format(date, 'yyyy-MM-dd');
+        const taken = roomSets.filter(s => s.has(d)).length;
+        return taken > 0 && taken < roomSets.length;
+    };
+    // The latest check-out ONE room can cover from this check-in (it may check out on the night another
+    // guest arrives). null = some room is free all the way.
+    const lastCheckOut = (start: Date): Date | null => {
+        if (!roomSets) return null;
+        const s = format(start, 'yyyy-MM-dd');
+        let best: string | null = null;
+        for (const set of roomSets) {
+            if (set.has(s)) continue;
+            const next = [...set].filter(d => d > s).sort()[0];
+            if (!next) return null;
+            if (!best || next > best) best = next;
+        }
+        return best ? new Date(best + 'T00:00:00') : null;
+    };
 
     const monthStart = startOfMonth(currentMonth);
     const monthEnd = endOfMonth(currentMonth);
@@ -139,7 +166,7 @@ export default function BookingCalendar({
             // If this date is booked AND it's not the start of a booking block, it's not a valid checkout
             if (fullyBooked && !isCheckinDay(date)) return true;
 
-            const nextUnavailable = getNextUnavailableDate(checkIn);
+            const nextUnavailable = roomSets ? lastCheckOut(checkIn) : getNextUnavailableDate(checkIn);
 
             if (nextUnavailable) {
                 // Block anything AFTER the next booked date (allow checkout ON it if it's the checkin day of that block)
@@ -228,6 +255,8 @@ export default function BookingCalendar({
             classes.push('calendar-day-checkout-only');
         } else if (isDateFullyBooked(date)) {
             classes.push('calendar-day-booked');
+        } else if (isPartlyBooked(date)) {
+            classes.push('calendar-day-partial');
         } else {
             classes.push('calendar-day-available');
         }
@@ -285,6 +314,8 @@ export default function BookingCalendar({
                         title = 'Available for check-in (same-day transition)';
                     } else if (booked) {
                         title = 'Booked';
+                    } else if (isPartlyBooked(day)) {
+                        title = 'Some rooms booked, still available';
                     }
 
                     const isFeedbackTarget = feedback?.date === day.toISOString();
@@ -320,9 +351,15 @@ export default function BookingCalendar({
                     <div className="w-3 h-3 rounded bg-green-50 border border-green-200" />
                     Available
                 </div>
+                {roomSets && (
+                    <div className="flex items-center gap-1.5">
+                        <div className="w-3 h-3 rounded bg-gray-100 border border-gray-200" />
+                        Some rooms booked
+                    </div>
+                )}
                 <div className="flex items-center gap-1.5">
-                    <div className="w-3 h-3 rounded bg-gray-200" />
-                    Unavailable
+                    <div className="w-3 h-3 rounded bg-gray-300" />
+                    {roomSets ? 'All booked' : 'Unavailable'}
                 </div>
             </div>
 

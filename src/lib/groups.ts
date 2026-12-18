@@ -185,5 +185,8 @@ export async function loadGroup(slug: string) {
     for (const m of group.members) {
         fullNights[m.roomTypeId] = dates.filter(d => m.unitIds.every(u => taken.has(`${u}|${d}`))).sort();
     }
-    return { group, others: groups.filter(g => g.slug !== slug), fullNights };
+    // the booked nights of each room (no ids): the calendar greys partly booked nights and stops a stay
+    // where no single room stays free
+    const roomNights = unitIds.map(u => dates.filter(d => taken.has(`${u}|${d}`)).sort());
+    return { group, others: groups.filter(g => g.slug !== slug), fullNights, roomNights };
 }

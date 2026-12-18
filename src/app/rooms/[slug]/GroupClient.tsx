@@ -40,10 +40,11 @@ const waLink = (n: string, text: string) => `https://wa.me/${n.replace(/[^0-9]/g
 
 type Quote = { available: boolean; propertyId?: string; roomTypeId?: string; total?: number; live?: boolean; message?: string };
 
-export default function GroupClient({ group, others, fullNights, contactPhone, contactWhatsapp, online }: {
+export default function GroupClient({ group, others, fullNights, roomNights, contactPhone, contactWhatsapp, online }: {
     group: RoomGroup;
     others: RoomGroup[];
     fullNights: Record<string, string[]>;
+    roomNights?: string[][];
     contactPhone: string;
     contactWhatsapp: string;
     online: boolean;      // guests can pay on the website (the admin switch)
@@ -217,7 +218,7 @@ export default function GroupClient({ group, others, fullNights, contactPhone, c
                         <p className="text-[17px] font-semibold text-gray-900">Choose your dates</p>
                         <p className="mt-0.5 text-[13px] text-gray-500">{online ? 'Book online and get your confirmation straight away.' : 'Pick your dates, then book with our team in minutes.'}</p>
                         <div className="mt-4">
-                            <BookingCalendar availability={calendar} selectedCheckIn={checkIn} selectedCheckOut={checkOut} maxDaysAhead={CALENDAR_DAYS}
+                            <BookingCalendar availability={calendar} rooms={roomNights} selectedCheckIn={checkIn} selectedCheckOut={checkOut} maxDaysAhead={CALENDAR_DAYS}
                                 onDateSelect={(a, b) => { setCheckIn(a); setCheckOut(b); }} />
                         </div>
 
