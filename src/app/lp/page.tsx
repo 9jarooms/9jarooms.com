@@ -3,7 +3,11 @@ import Image from 'next/image';
 import Link from 'next/link';
 import { Oswald, Roboto } from 'next/font/google';
 import { createAdminClient } from '@/lib/supabase/admin';
-import { loadGroups, loadGroup } from '@/lib/groups';
+import { loadGroups } from '@/lib/groups';
+import { readAllIn } from '@/lib/supabase/read-all';
+import { isBlockedSlot } from '@/lib/booking/room-types';
+import { lagosToday, overstayRooms } from '@/lib/booking/hold';
+import { CALENDAR_DAYS, addDays } from '@/lib/booking/limits';
 import { onlineBookingOpen } from '@/lib/booking/quote';
 import LpVideo from './LpVideo';
 import LpBooking, { type LpRoom } from './LpBooking';
@@ -92,6 +96,7 @@ export default async function StudioLandingPage() {
     let whatsapp = '09067779344';
     let online = false;
     let rooms: LpRoom[] = [];
+    const today = lagosToday();
     try {
         const { data } = await db.from('site_settings').select('key, value').in('key', ['contact_whatsapp', 'contact_phone']);
         const s = Object.fromEntries((data || []).map((r: { key: string; value: unknown }) => [r.key, typeof r.value === 'string' ? r.value : '']));
@@ -99,20 +104,34 @@ export default async function StudioLandingPage() {
         online = await onlineBookingOpen(db);
         // the rooms guests can book here = the room groups that are on the website, studios first
         const live = (await loadGroups()).filter(g => g.live).sort((a, b) => Number(isStudio(b.name)) - Number(isStudio(a.name)) || a.price - b.price);
-        rooms = await Promise.all(live.map(async g => {
-            const full = (await loadGroup(g.slug))?.fullNights || {};
-            const sets = g.members.map(m => new Set(full[m.roomTypeId] || []));
-            // a night is taken only when every room of the kind, in every building, is taken
-            const taken = [...new Set(Object.values(full).flat())].filter(d => sets.length > 0 && sets.every(x => x.has(d)));
+        // the nights each website room is taken (next CALENDAR_DAYS, read page by page): the page greys
+        // out nights when nothing at all is free and suggests the nearest free dates for a room
+        const until = addDays(today, CALENDAR_DAYS);
+        type Slot = { room_id: string; date: string; status: string; booking?: { expires_at: string | null; status?: string | null } | null };
+        const slots = await readAllIn(live.flatMap(g => g.members.flatMap(m => m.unitIds)), 150, (part, from, to) => db
+            .from('availability')
+            .select('room_id, date, status, booking:bookings(expires_at, status)')
+            .in('room_id', part).gte('date', today).lt('date', until)
+            .order('date').order('room_id').range(from, to)) as unknown as Slot[];
+        const now = new Date();
+        const takenBy = new Map<string, string[]>();
+        for (const x of slots) if (isBlockedSlot(x, now)) takenBy.set(x.room_id, [...(takenBy.get(x.room_id) || []), x.date]);
+        // a guest still in a room past their check-out keeps it tonight (the search says the same)
+        for (const id of await overstayRooms(db)) takenBy.set(id, [...(takenBy.get(id) || []), today]);
+        rooms = live.map(g => {
             const studio = isStudio(g.name);
+            // a room that is not a studio is a single room; say so even when the team named it after its balcony
+            const single = !studio && !/single/i.test(g.name);
             return {
-                slug: g.slug, title: g.title, price: g.price, taken,
+                slug: g.slug, price: g.price,
+                units: g.members.flatMap(m => m.unitIds.map(u => takenBy.get(u) || [])),
+                title: single ? `Single room in ${g.area}` : g.title,
                 // a listing's first picture is often its designed cover (area name and price written on it), which crops badly on a card
                 image: g.images[1] || g.images[0] || (studio ? '/lp/studio-0612.jpg' : '/lp/studio-0598.jpg'),
-                kind: studio ? 'Private studio. Your own kitchenette and bathroom.' : 'Your own room. The kitchen and sitting area are shared.',
+                kind: studio ? 'Private studio. Your own kitchenette and bathroom.' : `${single ? `${g.name}. ` : ''}Your own room. The kitchen and sitting area are shared.`,
                 includes: g.includes?.length ? g.includes : studio ? STUDIO_INCLUDES : [],
             };
-        }));
+        });
     } catch (e) { console.error('[lp]', e instanceof Error ? e.message : e); }
 
     // "mainly ₦35,000 to ₦40,000": taken from the studios that are on the website right now
@@ -135,11 +154,11 @@ export default async function StudioLandingPage() {
     ];
 
     const STEPS: [string, string][] = online ? [
-        ['Pick your room and dates', 'Right here on this page. You see the price for your exact dates before you pay.'],
+        ['Pick your dates', 'Right here on this page. You see every room that is free, with the price for your exact dates.'],
         ['Pay online', 'Card or bank transfer, through Paystack. The room is yours the moment you pay.'],
         ['You arrive', 'You get the address and your caretaker’s number straight away. Check-in is from 2:00 PM.'],
     ] : [
-        ['Pick your room and dates', 'Right here on this page. You see the price for your exact dates.'],
+        ['Pick your dates', 'Right here on this page. You see every room that is free, with the price for your exact dates.'],
         ['We confirm and you pay', 'We send your payment link on WhatsApp. The room is yours once you pay.'],
         ['You arrive', 'You get the address and your caretaker’s number straight away. Check-in is from 2:00 PM.'],
     ];
@@ -154,8 +173,8 @@ export default async function StudioLandingPage() {
         ['Is there a pool, a gym or room service?', 'No. This is a clean, private studio at a fair price. If you want hotel extras, a hotel is the better choice.'],
         ['Can I have a party or bring a crowd?', 'No. No parties or loud music, quiet hours are after 10 PM, and only the guests on the booking stay overnight.'],
         online
-            ? ['How do I pay?', 'Pick your room and dates on this page, enter your name and WhatsApp number, and pay by card or bank transfer through Paystack. Paystack’s fee is shown before you pay.']
-            : ['How do I pay?', 'Pick your room and dates on this page and send them to us on WhatsApp. We send you a payment link. The room is yours once you pay.'],
+            ? ['How do I pay?', 'Pick your dates on this page, choose a room that is free, enter your name and WhatsApp number, and pay by card or bank transfer through Paystack. Paystack’s fee is shown before you pay.']
+            : ['How do I pay?', 'Pick your dates on this page, choose a room that is free and send it to us on WhatsApp. We send you a payment link. The room is yours once you pay.'],
         ['Does picking dates hold the room for me?', 'No. A room is held only when it is paid for. If two people want the same dates, the first to pay gets it.'],
         ['Can I stay for a few weeks or a month?', 'Yes. You can book up to 14 nights here. For longer, message us on WhatsApp and we will give you the price for a long stay.'],
         ['I would rather talk to someone first.', 'No problem. Tap any WhatsApp link on this page and ask us anything before you book.'],
@@ -328,10 +347,10 @@ export default async function StudioLandingPage() {
             {/* book here */}
             <section id="book" className="scroll-mt-4 py-16 lg:py-20">
                 <div className={WRAP}>
-                    <h2 className={`${H2} text-center`}>Book <span className={MARK}>your studio</span></h2>
-                    <p className="mt-3 text-center text-[1.1rem] text-[#555]">{online ? 'Pick your room, pick your dates and pay. It takes two minutes.' : 'Pick your room and your dates. You see the price straight away.'}</p>
+                    <h2 className={`${H2} text-center`}>Book <span className={MARK}>{hasShared ? 'your room' : 'your studio'}</span></h2>
+                    <p className="mt-3 text-center text-[1.1rem] text-[#555]">{online ? 'Tell us your dates. We show you every room that is free, and you pay here. It takes two minutes.' : 'Tell us your dates. We show you every room that is free, with the price.'}</p>
                     {rooms.length > 0 ? (
-                        <LpBooking rooms={rooms} whatsapp={whatsapp} accent={G} accentDark={G_DARK} />
+                        <LpBooking rooms={rooms} whatsapp={whatsapp} accent={G} accentDark={G_DARK} today={today} />
                     ) : (
                         <div className="mx-auto mt-8 max-w-[560px] rounded-xl border border-[#ddd] bg-white px-5 py-7 text-center">
                             <p className="text-[1.05rem] text-[#444]">Send us your dates and we will book you in.</p>

@@ -259,6 +259,11 @@ button:not([disabled]).calendar-day-booked,
   color: var(--green-primary);
 }
 
+/* today picked as check-in or check-out: the number stays readable on the green */
+.calendar-day-today.calendar-day-selected {
+  color: white;
+}
+
 /* Glass card effect - Premium Frosted */
 .glass-card {
   background: rgba(255, 255, 255, 0.7);
