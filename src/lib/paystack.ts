@@ -121,9 +121,12 @@ export function validateWebhookSignature(
     return a.length === b.length && crypto.timingSafeEqual(a, b);
 }
 
-// Generate a unique payment reference
+// A booking reference guests can read out and type: 9JR-K7M4Q-2XWBC (owner, 18 Dec 2026: the old
+// 29-character one was too long). 10 random characters from 31 that cannot be confused (no 0/O, 1/I/L)
+// = 31^10 ≈ 8 x 10^14: still cannot be guessed (it opens the guest's confirmation, and lookups are
+// rate-limited). Older bookings keep their long references, which still work everywhere.
+const REF_LETTERS = '23456789ABCDEFGHJKMNPQRSTUVWXYZ';
 export function generateReference(): string {
-    const timestamp = Date.now().toString(36);
-    const random = require('crypto').randomBytes(8).toString('hex');   // cannot be guessed: it opens the guest's confirmation
-    return `9JR-${timestamp}-${random}`.toUpperCase();
+    const out = Array.from({ length: 10 }, () => REF_LETTERS[require('crypto').randomInt(31)]).join('');
+    return `9JR-${out.slice(0, 5)}-${out.slice(5)}`;
 }

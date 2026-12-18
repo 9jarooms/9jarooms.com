@@ -146,6 +146,12 @@ export function guestEmailHtml(booking: any, caretaker: Caretaker | null, site =
         <p style="margin:0;${t(14, 400, '#4b5563')}">Hi ${esc(first)}, your room in ${bold(esc(area || place))} is booked and paid for. Everything you need is below.</p>`}
       </td></tr>
 
+      ${booking.paystack_reference ? block(`<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#f6f7f8" style="background-color:#f6f7f8;border-radius:10px"><tr><td style="padding:12px 14px">
+        ${label('Booking reference')}
+        <p style="margin:0;${t(20, 700, '#111827', 'letter-spacing:1px;word-break:break-all;')}">${esc(booking.paystack_reference)}</p>
+        <p style="margin:4px 0 0;${t(12, 400, '#6b7280')}">Keep this. You need it to extend your stay or if you contact us.</p>
+      </td></tr></table>`) : ''}
+
       ${block(`<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#f0faf3" style="background-color:#f0faf3;border:2px solid #008737;border-radius:10px"><tr><td style="padding:12px 14px">
         ${label('Address')}
         ${address
@@ -166,8 +172,8 @@ export function guestEmailHtml(booking: any, caretaker: Caretaker | null, site =
           ${extended ? row('Extra nights from', fmtShort(booking.check_in)) : row('Check-in', `${fmtShort(booking.check_in)}${soft(`from ${esc(cin)}`)}`)}
           ${row(extended ? 'New check-out' : 'Check-out', `${fmtShort(booking.check_out)}${soft(`by ${esc(cout)}`)}`)}
           ${room ? row('Room', esc(room)) : ''}
-          ${row('Paid', paid)}
-          ${row('Reference', `<span style="${t(12, 700, '#111827')}">${esc(booking.paystack_reference)}</span>`, true)}
+          ${row('Paid', paid, true)}
+
         </table>`)}
 
       ${extended ? block(`${label('Before you leave')}
@@ -225,6 +231,7 @@ export function guestEmailText(booking: any, caretaker: Caretaker | null, site =
     return [
         booking.extension ? `Hi ${first}, your stay is extended: you are staying on${unit ? ` in Room ${unit}` : ''} until ${fmtShort(booking.check_out)}. The extra nights are paid for.` : `Hi ${first}, your room in ${area || place} is booked and paid for.`,
         '',
+        booking.paystack_reference ? `BOOKING REFERENCE: ${booking.paystack_reference}\nKeep this. You need it to extend your stay or if you contact us.\n` : '',
         'ADDRESS',
         address ? `${address}, ${city}` : 'We will send you the exact address on WhatsApp shortly.',
         unit ? `Room ${unit}` : '',
@@ -235,7 +242,6 @@ export function guestEmailText(booking: any, caretaker: Caretaker | null, site =
         booking.extension ? `Extra nights from: ${fmtShort(booking.check_in)}` : `Check-in: ${fmtShort(booking.check_in)}, from ${cin}`,
         `${booking.extension ? 'New check-out' : 'Check-out'}: ${fmtShort(booking.check_out)}, by ${cout}`,
         `Paid: ${naira(booking.paid_so_far ?? booking.total_amount)}`,
-        `Reference: ${booking.paystack_reference || ''}`,
         '',
         'HOUSE RULES',
         ...(rules ? [rules] : STANDARD_RULES.map(r => `- ${r}`)),

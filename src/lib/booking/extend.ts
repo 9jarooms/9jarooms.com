@@ -51,6 +51,9 @@ const last10 = (s: unknown) => String(s ?? '').replace(/\D/g, '').slice(-10);
 // what a reference looks like (9JR-…): anything else is refused before the database is asked
 export const cleanReference = (s: unknown) => {
     const r = String(s ?? '').trim().toUpperCase().replace(/\s+/g, '');
+    // a short reference typed without its dashes (9JRK7M4Q2XWBC) is put back in shape
+    const bare = r.replace(/-/g, '');
+    if (/^9JR[A-Z0-9]{10}$/.test(bare)) return `9JR-${bare.slice(3, 8)}-${bare.slice(8)}`;
     return /^[A-Z0-9-]{6,60}$/.test(r) ? r : null;
 };
 
