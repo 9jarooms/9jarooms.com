@@ -1,11 +1,12 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Share2, Copy, Check, Lock } from 'lucide-react';
+import { Share2, Check, Lock, Link2 } from 'lucide-react';
 import {
     Sheet, BigButton, Field, StayPicker, Chips, inputCls,
     naira, shiftIso, fmtDay, unitLabel, unitPrice, groupAllUnits, openWhatsApp, serverNow, newRequestId, ReceiptPicker, LIVE_STATUSES, type OpsToday,
 } from './shared';
+import type { LinkPreset } from './BookingLinkSheet';
 
 const SOURCES = [
     { value: 'walk_in', label: 'Walk-in' },
@@ -35,10 +36,12 @@ interface HoldResult {
 
 // Walk-in / phone booking, a WhatsApp hold, or blocking a unit for cleaning
 // or maintenance. Only what a caretaker needs: unit, dates, name, phone, money.
-export default function NewBookingSheet({ data, preset, onClose, onCreated, onRefresh }: {
+export default function NewBookingSheet({ data, preset, onClose, onCreated, onRefresh, onLink }: {
     data: OpsToday; preset: NewBookingPreset; onClose: () => void; onCreated: () => void;
     // a hold keeps the sheet open to show the pay link, so it only refreshes the screen behind
     onRefresh?: () => void;
+    // a website room: the guest pays on a booking link instead
+    onLink: (preset: LinkPreset) => void;
 }) {
     const [mode, setMode] = useState<'booking' | 'block' | 'hold'>(preset.mode || 'booking');
     const [unitId, setUnitId] = useState(preset.unitId || '');
@@ -62,7 +65,6 @@ export default function NewBookingSheet({ data, preset, onClose, onCreated, onRe
     const canHandOver = data.role !== 'caretaker' && showers.length > 0;
     const viewing = mode === 'hold' && forViewing && canHandOver;
     const [lockReceipt, setLockReceipt] = useState<{ path: string; name: string } | null>(null);
-    const [copied, setCopied] = useState(false);
     const [guestName, setGuestName] = useState('');
     const [phone, setPhone] = useState('');
     // guests we have hosted before: type part of a name or number and pick them
@@ -76,8 +78,9 @@ export default function NewBookingSheet({ data, preset, onClose, onCreated, onRe
     const [blockStatus, setBlockStatus] = useState<'cleaning' | 'maintenance'>(preset.blockStatus || 'cleaning');
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState<string | null>(null);
-    // a website-only room (pilot): the guest books it themselves on this link
-    const [webLink, setWebLink] = useState<string | null>(null);
+    // website rooms: staff send a booking link; an admin can still book one by hand, and anyone can block it
+    const isWeb = (id: string) => !!data.websiteUnits?.includes(id);
+    const linkOnly = (id: string) => isWeb(id) && mode !== 'block' && data.role !== 'admin';
 
     const checkOut = shiftIso(checkIn, Math.max(nights, 1));
 
@@ -106,7 +109,7 @@ export default function NewBookingSheet({ data, preset, onClose, onCreated, onRe
     };
 
     // default to the first free unit when none was chosen
-    const effectiveUnitId = unitId || data.units.find(u => isFree(u.id))?.id || '';
+    const effectiveUnitId = unitId || data.units.find(u => isFree(u.id) && !linkOnly(u.id))?.id || '';
     const unit = data.units.find(u => u.id === effectiveUnitId);
     const unitFree = unit ? isFree(unit.id) : false;
     const perNight = unit ? unitPrice(unit, data.roomTypes) : null;
@@ -153,7 +156,7 @@ export default function NewBookingSheet({ data, preset, onClose, onCreated, onRe
         if (!unit) { setError('Pick a unit'); return; }
         if (!unitFree) { setError(`${unitLabel(unit)} is not free for those dates`); return; }
         if (nights < 1) { setError('At least 1 night'); return; }
-        setBusy(true); setError(null); setWebLink(null);
+        setBusy(true); setError(null);
         try {
             if (mode === 'block') {
                 const res = await fetch('/api/ops/blocks', {
@@ -205,9 +208,11 @@ export default function NewBookingSheet({ data, preset, onClose, onCreated, onRe
             }
             unknownAttempt.current = null;
             const json = await res.json();
-            if (!res.ok && json.websiteOnly && json.link) {
-                setWebLink(json.link);
-                throw new Error(`${unitLabel(unit)} is a website-only room. Send the guest this link: they pick nothing, the dates are filled in, and they pay on the page.`);
+            if (!res.ok && json.websiteOnly) {
+                // made a website room since this screen loaded: straight to the booking link
+                onRefresh?.();
+                onLink({ unitId: unit.id, date: checkIn, nights, guestName, phone });
+                return;
             }
             if (!res.ok) { onRefresh?.(); throw new Error(json.error || 'Could not create the booking'); }
             const id = json.bookingId as string;
@@ -388,24 +393,12 @@ export default function NewBookingSheet({ data, preset, onClose, onCreated, onRe
             )}
 
             {error && <p className="text-[13px] text-red-600 bg-red-50 rounded-xl px-3 py-2">{error}</p>}
-            {webLink && (
-                <div className="rounded-xl border border-green-200 bg-green-50 p-3 space-y-2">
-                    <p className="break-all text-[12.5px] text-gray-700">{webLink}</p>
-                    <div className="grid grid-cols-2 gap-2">
-                        <button type="button" className="h-10 rounded-lg border border-gray-300 bg-white text-[13.5px] font-semibold"
-                            onClick={async () => { try { await navigator.clipboard.writeText(webLink); } catch { window.prompt('Copy this link', webLink); } }}>Copy link</button>
-                        <a target="_blank" rel="noopener noreferrer" className="h-10 rounded-lg bg-[#25D366] text-white text-[13.5px] font-semibold flex items-center justify-center"
-                            href={`https://wa.me/${phone.replace(/\D/g, '').length >= 10 ? ((d: string) => d.startsWith('234') ? d : d.startsWith('0') ? `234${d.slice(1)}` : `234${d}`)(phone.replace(/\D/g, '')) : ''}?text=${encodeURIComponent(`Hi${guestName.trim() ? ' ' + guestName.trim().split(' ')[0] : ''}! Here is your booking link: ${webLink}\n\nPay securely on the page and we send you the address on WhatsApp straight away.`)}`}>Send on WhatsApp</a>
-                    </div>
-                </div>
-            )}
-
             <Field label="Unit">
                 <select className={inputCls} value={effectiveUnitId} onChange={e => setUnitId(e.target.value)}>
                     {groups.map(g => (
                         <optgroup key={g.key} label={g.label + (g.price != null ? ` · ${naira(g.price)}/night` : '')}>
                             {g.units.map(u => (
-                                <option key={u.id} value={u.id}>{unitLabel(u)}{isFree(u.id) ? '' : ' — taken'}</option>
+                                <option key={u.id} value={u.id}>{unitLabel(u)}{isFree(u.id) ? '' : ' — taken'}{isWeb(u.id) ? ' · website only' : ''}</option>
                             ))}
                         </optgroup>
                     ))}
@@ -415,6 +408,16 @@ export default function NewBookingSheet({ data, preset, onClose, onCreated, onRe
 
             <StayPicker checkIn={checkIn} nights={nights} onCheckIn={setCheckIn} onNights={setNights} />
 
+            {unit && linkOnly(unit.id) ? (
+                <div className="rounded-2xl border border-green-200 bg-green-50 p-4 space-y-3">
+                    <p className="text-[14px] font-bold text-green-900">{unitLabel(unit)} is booked on the website only</p>
+                    <p className="text-[13px] text-green-900">Send the guest a booking link. They pay on the website, the room is theirs, and the booking goes into your earnings.</p>
+                    <BigButton onClick={() => onLink({ unitId: unit.id, date: checkIn, nights, guestName, phone })} icon={<Link2 size={18} />}>Make a booking link</BigButton>
+                </div>
+            ) : (<>
+            {unit && isWeb(unit.id) && mode !== 'block' && (
+                <p className="text-[13px] text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2">{unitLabel(unit)} is a website room. You can book it here because you are an admin; for a normal guest, <button type="button" className="font-semibold underline" onClick={() => onLink({ unitId: unit.id, date: checkIn, nights, guestName, phone })}>send a booking link</button>.</p>
+            )}
             {mode === 'hold' && canHandOver && (
                 <Field label="Do they want to see the room first?">
                     <Chips options={[{ value: 'no', label: 'No, paying now' }, { value: 'yes', label: 'Yes, someone shows it' }]}
@@ -523,6 +526,7 @@ export default function NewBookingSheet({ data, preset, onClose, onCreated, onRe
                     </BigButton>
                 </>
             )}
+            </>)}
         </Sheet>
     );
 }

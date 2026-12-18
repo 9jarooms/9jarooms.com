@@ -1,7 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import { Plus, Sparkles, Wrench, Check, ExternalLink } from 'lucide-react';
+import { Plus, Link2, Sparkles, Wrench, Check, ExternalLink } from 'lucide-react';
 import {
     Sheet, BigButton, KindPill, StatusPill,
     naira, balanceOf, owes, relDay, unitLabel, shiftIso, fmtDay,
@@ -9,8 +9,10 @@ import {
 } from './shared';
 
 // One physical unit: who is in it, or what to do with it if it's empty.
-export default function UnitSheet({ unit, typeName, state, today, blocks, onClose, onOpenBooking, onNewBooking, onBlock, onChanged }: {
+export default function UnitSheet({ unit, typeName, state, today, blocks, website, isAdmin, onLink, onClose, onOpenBooking, onNewBooking, onBlock, onChanged }: {
     unit: OpsUnit; typeName: string | null; state: UnitState; today: string; blocks: OpsBlock[];
+    website: boolean; isAdmin: boolean;     // a website room is sold with a booking link (an admin may still book it by hand)
+    onLink: () => void;
     onClose: () => void;
     onOpenBooking: (id: string) => void;
     onNewBooking: () => void;
@@ -64,10 +66,13 @@ export default function UnitSheet({ unit, typeName, state, today, blocks, onClos
                     <BigButton className="mt-3" onClick={() => onOpenBooking(b.id)} icon={<ExternalLink size={17} />}>Open booking</BigButton>
                 </div>
             )}
+            {b && website && <BigButton tone="secondary" onClick={onLink} icon={<Link2 size={18} />}>Booking link for later dates</BigButton>}
 
             {state.kind === 'free' && (
                 <div className="space-y-2">
-                    <BigButton onClick={onNewBooking} icon={<Plus size={18} />}>New booking on {unitLabel(unit)}</BigButton>
+                    {website && <BigButton onClick={onLink} icon={<Link2 size={18} />}>Make a booking link for {unitLabel(unit)}</BigButton>}
+                    {website && <p className="text-[12.5px] text-gray-500 text-center">This room is booked on the website only.</p>}
+                    {(!website || isAdmin) && <BigButton tone={website ? 'secondary' : 'primary'} onClick={onNewBooking} icon={<Plus size={18} />}>New booking on {unitLabel(unit)}</BigButton>}
                     <BigButton tone="secondary" onClick={cleanToday} busy={busy} icon={<Sparkles size={18} />}>Block for cleaning today</BigButton>
                     <BigButton tone="secondary" onClick={() => onBlock('maintenance')} icon={<Wrench size={18} />}>Block for maintenance…</BigButton>
                 </div>

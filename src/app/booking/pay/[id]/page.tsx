@@ -2,6 +2,7 @@ import { createServerClient } from '@/lib/supabase/server';
 import { notFound, redirect } from 'next/navigation';
 import Header from '@/components/Header';
 import Footer from '@/components/Footer';
+import { paystackFee, withFee } from '@/lib/booking/paystack-fee';
 import { Clock, CreditCard, Shield, RefreshCw } from 'lucide-react';
 
 interface Props {
@@ -27,6 +28,8 @@ export default async function BookingPayPage({ params }: Props) {
     // only an unpaid lock that is still running can be paid here (no paying for a room that was let go)
     const active = booking.status === 'pending' && (!booking.expires_at || new Date(booking.expires_at).getTime() > Date.now());
 
+    // the link charges the room price plus Paystack's fee (the guest pays it)
+    const linkPrice = Number(booking.link_amount ?? booking.total_amount);
     const formatPrice = (price: number) =>
         new Intl.NumberFormat('en-NG', { style: 'currency', currency: 'NGN' }).format(price);
 
@@ -66,8 +69,16 @@ export default async function BookingPayPage({ params }: Props) {
                                     </span>
                                 </div>
                                 <div className="flex justify-between py-2 border-b border-gray-50">
-                                    <span className="text-gray-500">Total Amount</span>
-                                    <span className="font-bold text-green-600 text-lg">{formatPrice(booking.total_amount)}</span>
+                                    <span className="text-gray-500">Room price</span>
+                                    <span className="font-semibold text-gray-900">{formatPrice(linkPrice)}</span>
+                                </div>
+                                <div className="flex justify-between py-2 border-b border-gray-50">
+                                    <span className="text-gray-500">Payment fee (Paystack)</span>
+                                    <span className="font-semibold text-gray-900">{formatPrice(paystackFee(linkPrice))}</span>
+                                </div>
+                                <div className="flex justify-between py-2 border-b border-gray-50">
+                                    <span className="text-gray-500">You pay</span>
+                                    <span className="font-bold text-green-600 text-lg">{formatPrice(withFee(linkPrice))}</span>
                                 </div>
                             </div>
 
@@ -88,7 +99,7 @@ export default async function BookingPayPage({ params }: Props) {
                                     href={booking.paystack_authorization_url}
                                     className="block w-full bg-green-500 hover:bg-green-600 text-white text-center font-bold py-4 rounded-xl transition-all shadow-md hover:shadow-lg transform hover:-translate-y-0.5"
                                 >
-                                    Pay {formatPrice(booking.total_amount)} Now
+                                    Pay {formatPrice(withFee(linkPrice))} Now
                                 </a>
                             ) : (
                                 <div className="space-y-3">

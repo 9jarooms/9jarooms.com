@@ -4,6 +4,7 @@ import { lagosToday } from '@/lib/booking/hold';
 import { requireOps } from '@/lib/auth/require-ops';
 import { paidByBooking } from '@/lib/booking/crm-ops';
 import { operatedInventory } from '@/lib/booking/occupancy';
+import { websiteRoomIds } from '@/lib/booking/website-rooms';
 import { findClashes, clashText } from '@/lib/booking/conflicts';
 
 // Everything the Today / Units screens need for one property in a single
@@ -63,6 +64,7 @@ export async function GET(request: NextRequest) {
         .map(u => ({ id: u.id, name: u.name, unit_code: u.unit_code, room_type_id: u.room_type_id, price_per_night: u.price_per_night, property_id: u.property_id }))
         .sort((a, b) => (a.unit_code || '').localeCompare(b.unit_code || '', 'en', { numeric: true }));
     const unitIds = (units || []).map(u => u.id);
+    const websiteP = websiteRoomIds(supabase).then(only => unitIds.filter(id => only?.has(id)));
 
     const windowBookingsP = supabase.from('bookings')
         .select(BOOKING_COLS)
@@ -150,6 +152,7 @@ export async function GET(request: NextRequest) {
         serverNow: Date.now(),
         me: auth.user.id,
         caretakers: await caretakers(supabase),
+        websiteUnits: await websiteP,      // sold only on the website: staff send a booking link
     });
 }
 

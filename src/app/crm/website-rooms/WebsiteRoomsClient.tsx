@@ -1,8 +1,8 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Copy, Check } from 'lucide-react';
-import WebsiteLinkMaker, { type LinkType } from '@/components/WebsiteLinkMaker';
+import { Copy, Check, Link2 } from 'lucide-react';
+import BookingLinkSheet from '@/components/ops/BookingLinkSheet';
 
 // Website rooms (pilot, 14 Dec 2026): the rooms sold ONLY on the website. The sales team sends guests a
 // booking link for them (top card); an admin picks which rooms they are (bottom card).
@@ -21,6 +21,7 @@ export default function WebsiteRoomsClient() {
     const [saving, setSaving] = useState(false);
     const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
     const [copied, setCopied] = useState(false);
+    const [making, setMaking] = useState(false);
 
     const load = useCallback(async () => {
         const res = await fetch('/api/crm/website-rooms', { cache: 'no-store' });
@@ -34,20 +35,6 @@ export default function WebsiteRoomsClient() {
     const saved = useMemo(() => new Set((data?.buildings || []).flatMap(b => b.units.filter(u => u.website).map(u => u.id))), [data]);
     const changed = picked.size !== saved.size || [...picked].some(id => !saved.has(id));
 
-    // the link maker offers each room type that has website rooms, in the building that has them
-    const linkTypes: LinkType[] = useMemo(() => {
-        const out: LinkType[] = [];
-        for (const b of data?.buildings || []) {
-            const seen = new Map<string, Unit[]>();
-            for (const u of b.units.filter(x => x.website)) seen.set(u.typeId, [...(seen.get(u.typeId) || []), u]);
-            for (const [typeId, us] of seen) {
-                out.push({ propertyId: b.id, roomTypeId: typeId, price: us[0].price,
-                    label: `${us[0].typeName} · ${b.name} · ₦${us[0].price.toLocaleString()} (${us.map(u => u.code).join(', ')})` });
-            }
-        }
-        return out;
-    }, [data]);
-
     // the message for the sales team's group chat: what is website-only now
     const message = useMemo(() => {
         if (!data) return '';
@@ -58,7 +45,7 @@ export default function WebsiteRoomsClient() {
         if (!lines.length) return '';
         return [
             'WEBSITE-ONLY ROOMS',
-            'From today we do NOT book these rooms on WhatsApp. If a guest wants one, send them a booking link (Console → Website rooms → "Make a booking link"). They pay on the website and the booking shows in the app by itself.',
+            'From today we do NOT book these rooms on WhatsApp. If a guest wants one, open the app and tap "Make a booking link": pick the room and the dates, then send the guest the link. They pay on the website, the booking shows in the app by itself, and you still earn your commission.',
             '',
             ...lines,
             '',
@@ -96,9 +83,10 @@ export default function WebsiteRoomsClient() {
             <div className={card}>
                 <h2 className={head}>Make a booking link</h2>
                 <div className="px-5 py-4">
-                    {linkTypes.length
-                        ? <WebsiteLinkMaker types={linkTypes} online={data.online} />
-                        : <p className="text-[14px] text-stone-500">No website rooms yet.</p>}
+                    {saved.size ? (
+                        <button type="button" onClick={() => setMaking(true)} className="h-11 px-5 rounded-lg bg-green-600 text-white text-[15px] font-semibold flex items-center gap-2"><Link2 className="h-4 w-4" />Pick a room and dates</button>
+                    ) : <p className="text-[14px] text-stone-500">No website rooms yet.</p>}
+                    {making && <BookingLinkSheet onClose={() => setMaking(false)} />}
                 </div>
             </div>
 

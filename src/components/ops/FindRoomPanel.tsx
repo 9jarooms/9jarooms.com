@@ -1,9 +1,10 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
-import { Search, Share2, Lock, Copy, Check, MapPin } from 'lucide-react';
+import { Search, Share2, Lock, Link2, MapPin } from 'lucide-react';
 import { StayPicker, naira, fmtDay, shiftIso, isoToday, cacheGet, fetchCached, openWhatsApp, type OpsToday } from './shared';
 import type { NewBookingPreset } from './NewBookingSheet';
+import type { LinkPreset } from './BookingLinkSheet';
 
 interface FreeUnit { id: string; label: string; perNight: number | null; total: number | null }
 interface FreeGroup {
@@ -16,16 +17,16 @@ interface FreeGroup {
 // dates, see what is free, share the options to the guest's WhatsApp, or
 // hold a unit while the guest pays. Nothing is promised in chat; the app
 // is where the room gets claimed.
-export default function FindRoomPanel({ data, onHold }: {
+export default function FindRoomPanel({ data, onHold, onLink }: {
     data: OpsToday;
     onHold: (preset: NewBookingPreset) => void;
+    onLink: (preset: LinkPreset) => void;      // website rooms: a booking link, credited to whoever makes it
 }) {
     const [checkIn, setCheckIn] = useState(data.today || isoToday());
     const [nights, setNights] = useState(1);
     const [groups, setGroups] = useState<FreeGroup[] | null>(null);
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState<string | null>(null);
-    const [copied, setCopied] = useState<string | null>(null);
     const checkOut = shiftIso(checkIn, Math.max(nights, 1));
 
     const search = useCallback(async () => {
@@ -54,30 +55,17 @@ export default function FindRoomPanel({ data, onHold }: {
 
     const stayLabel = `${fmtDay(checkIn)} to ${fmtDay(checkOut)} (${nights} night${nights === 1 ? '' : 's'})`;
 
-    const messageFor = (g: FreeGroup) =>
-        `${g.propertyName}${g.area ? `, ${g.area}` : ''} - ${g.label}\n` +
-        `${stayLabel}\n` +
-        (g.total != null ? `${naira(g.perNight)}/night, ${naira(g.total)} total\n` : '') +
-        `${g.units.length} unit${g.units.length === 1 ? '' : 's'} free\n` +
-        `Book and pay here: ${g.link}`;
-
+    // The list of options, without links: a link is made for the room the guest picks, so it is checked
+    // at that moment and the booking is credited to the person who sent it.
     const messageForAll = (list: FreeGroup[]) =>
-        `9jaRooms - available ${stayLabel}:\n\n` +
-        list.map(g =>
-            `${g.propertyName}${g.area ? `, ${g.area}` : ''} - ${g.label}` +
-            (g.total != null ? `: ${naira(g.perNight)}/night, ${naira(g.total)} total` : '') +
-            `\n${g.link}`
-        ).join('\n\n');
+        `9jaRooms: available ${stayLabel}\n\n` +
+        list.map(g => `${g.label}${g.area ? `, ${g.area}` : ''}${g.total != null ? `: ${naira(g.perNight)}/night, ${naira(g.total)} total` : ''}`).join('\n') +
+        `\n\nTell me which one you like and I will book it for you.`;
 
     // straight into WhatsApp (pick the guest's chat there)
     const share = (text: string) => openWhatsApp(text);
-    const copy = async (text: string, id: string) => {
-        try { await navigator.clipboard.writeText(text); setCopied(id); setTimeout(() => setCopied(null), 1500); } catch { /* ignore */ }
-    };
-
     const free = (groups || []).filter(g => g.units.length > 0);
-    // the website link only works for rooms that are on the website
-    const shareable = free.filter(g => !g.hidden);
+    const web = new Set(data.websiteUnits || []);
     const full = (groups || []).filter(g => g.units.length === 0);
 
     return (
@@ -87,16 +75,16 @@ export default function FindRoomPanel({ data, onHold }: {
                 {loading && !groups && <p className="text-[13px] text-gray-400">Checking…</p>}
             </div>
 
-            {shareable.length > 1 && (
+            {free.length > 1 && (
                 <div className="rounded-2xl bg-white border border-gray-100 p-5 text-gray-900 shadow-sm flex flex-col sm:flex-row sm:items-center gap-4">
                     <div className="flex-1 min-w-0">
                         <p className="text-[10px] font-semibold uppercase tracking-widest text-gray-400">Send to the guest</p>
-                        <p className="font-semibold text-lg leading-snug mt-1">{shareable.length} options on the website for {stayLabel}</p>
-                        <p className="text-gray-500 text-sm mt-1">One message with every option and its booking link. Nothing is held until they pay.</p>
+                        <p className="font-semibold text-lg leading-snug mt-1">{free.length} options for {stayLabel}</p>
+                        <p className="text-gray-500 text-sm mt-1">One message with every option and its price. When they choose, lock the room or make their booking link.</p>
                     </div>
-                    <button type="button" onClick={() => share(messageForAll(shareable))}
+                    <button type="button" onClick={() => share(messageForAll(free))}
                         className="shrink-0 flex items-center justify-center gap-2 px-4 py-3 bg-green-600 text-white hover:bg-green-700 rounded-xl text-sm font-semibold transition-all shadow-sm">
-                        <Share2 size={16} /> Share all on WhatsApp
+                        <Share2 size={16} /> Send the list on WhatsApp
                     </button>
                 </div>
             )}
@@ -109,14 +97,16 @@ export default function FindRoomPanel({ data, onHold }: {
                 </p>
             )}
 
-            {free.map(g => (
+            {free.map(g => {
+                const webUnit = g.units.find(u => web.has(u.id)), staffUnit = g.units.find(u => !web.has(u.id));
+                return (
                 <div key={g.key} className="bg-white rounded-2xl border border-gray-100 shadow-sm p-5">
                     <div className="flex items-start justify-between gap-3">
                         <div className="min-w-0">
                             <span className="inline-block bg-green-50 text-green-700 text-[9px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full">
                                 {g.units.length} of {g.unitCount} free
                             </span>
-                            {g.hidden && <span className="ml-1.5 inline-block bg-amber-50 text-amber-700 text-[9px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full">Not on website</span>}
+                            {webUnit && <span className="ml-1.5 inline-block bg-sky-50 text-sky-700 text-[9px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full">{staffUnit ? 'Some website only' : 'Website only'}</span>}
                             <h3 className="mt-2 text-base font-semibold text-gray-900 leading-snug truncate">{g.label}</h3>
                             <p className="text-xs text-gray-400 mt-0.5 flex items-center gap-1 truncate">
                                 <MapPin size={11} /> {g.propertyName}{g.area ? `, ${g.area}` : ''}
@@ -133,25 +123,25 @@ export default function FindRoomPanel({ data, onHold }: {
                             )}
                         </div>
                     </div>
-                    <p className="mt-3 text-xs text-gray-400 truncate">Free units: {g.units.map(u => u.label).join(', ')}</p>
+                    <p className="mt-3 text-xs text-gray-400 truncate">Free units: {g.units.map(u => u.label + (staffUnit && web.has(u.id) ? ' (website)' : '')).join(', ')}</p>
 
-                    <div className="mt-4 grid grid-cols-2 gap-2">
-                        <button type="button" disabled={g.hidden} title={g.hidden ? 'Not on the website: lock it for the guest instead' : undefined} onClick={() => share(messageFor(g))}
-                            className="h-11 rounded-xl bg-[#25D366] hover:bg-[#1ebe5d] text-white font-semibold text-sm flex items-center justify-center gap-2 transition-colors shadow-sm btn-press disabled:opacity-40 disabled:cursor-not-allowed">
-                            <Share2 size={16} /> Share option
-                        </button>
-                        <button type="button"
-                            onClick={() => onHold({ unitId: g.units[0].id, date: checkIn, nights, mode: 'hold' })}
-                            className="h-11 rounded-xl bg-green-500 hover:bg-green-600 text-white font-semibold text-sm flex items-center justify-center gap-2 transition-colors shadow-sm btn-press">
-                            <Lock size={16} /> Lock room
-                        </button>
+                    <div className={`mt-4 grid gap-2 ${webUnit && staffUnit ? 'grid-cols-2' : 'grid-cols-1'}`}>
+                        {webUnit && (
+                            <button type="button" onClick={() => onLink({ unitId: webUnit.id, date: checkIn, nights })}
+                                className="h-11 rounded-xl bg-green-600 hover:bg-green-700 text-white font-semibold text-sm flex items-center justify-center gap-2 transition-colors shadow-sm btn-press">
+                                <Link2 size={16} /> Booking link
+                            </button>
+                        )}
+                        {staffUnit && (
+                            <button type="button" onClick={() => onHold({ unitId: staffUnit.id, date: checkIn, nights, mode: 'hold' })}
+                                className="h-11 rounded-xl bg-green-500 hover:bg-green-600 text-white font-semibold text-sm flex items-center justify-center gap-2 transition-colors shadow-sm btn-press">
+                                <Lock size={16} /> Lock room
+                            </button>
+                        )}
                     </div>
-                    <button type="button" disabled={g.hidden} onClick={() => copy(g.link, g.key)}
-                        className="mt-2 h-9 w-full rounded-full border border-gray-200 bg-white text-gray-600 text-xs font-medium flex items-center justify-center gap-1.5 hover:border-gray-900 transition-colors">
-                        {g.hidden ? 'Not on the website: lock it for the guest instead' : copied === g.key ? <><Check size={14} /> Link copied</> : <><Copy size={14} /> Copy booking link</>}
-                    </button>
                 </div>
-            ))}
+                );
+            })}
 
             {full.length > 0 && (
                 <div className="text-xs text-gray-400 px-1">

@@ -42,6 +42,7 @@ export interface OpsToday {
     serverNow?: number;
     me?: string;
     caretakers?: { id: string; name: string }[];
+    websiteUnits?: string[];    // sold only on the website: staff send a booking link instead
 }
 export type UnitKind = 'free' | 'occupied' | 'arriving' | 'cleaning' | 'maintenance';
 export interface UnitState { kind: UnitKind; booking?: OpsBooking }

@@ -20,7 +20,7 @@ export interface Lesson {
 }
 
 export const GOLDEN_RULES = [
-    { title: 'Never promise a room in chat', body: 'Check it in the app first. When the guest says yes, Hold it, then send the payment link.' },
+    { title: 'Never promise a room in chat', body: 'Check it in the app first. When the guest says yes, Hold it, then send the payment link. Website rooms: send a booking link.' },
     { title: 'Record money the moment you get it', body: 'Cash, transfer or POS: open the booking and tap Record payment. The balance and daily log update by themselves.' },
     { title: 'Check guests in and out on time', body: 'The website and the daily log only know a room is free once you tap Check out.' },
     { title: 'Block a room while it is cleaned or repaired', body: 'Then nobody can book it. Tap Mark as ready when it is done.' },
@@ -50,10 +50,10 @@ export const LESSONS: Lesson[] = [
             'Open Find.',
             'Pick the check-in date, then the number of nights.',
             'Every free room shows up with its price per night and the total for the stay.',
-            'Tap Share all to send every option in one WhatsApp message, or Share option for just one. WhatsApp opens: pick the guest\'s chat and send.',
-            'The guest opens the link, picks a room and pays on the website.',
+            'Tap Send the list on WhatsApp to send every option and its price in one message. WhatsApp opens: pick the guest\'s chat and send.',
+            'When they choose: tap Lock room, or Booking link if it is a website room. They pay on the link and the booking goes into your earnings.',
         ],
-        tips: ['Sharing holds nothing. You can send options to many guests at once; the first to pay gets the room.'],
+        tips: ['Sharing holds nothing. You can send options to many guests at once; the first to pay gets the room.', 'The video shows the old share buttons: follow the steps here.'],
         links: [{ label: 'Open Find', href: '/dashboard?tab=find' }],
         ...media('9JR-Training-02-find-a-room-and-share-it'),
     },
@@ -154,6 +154,7 @@ export const FAQ = [
     { q: 'A room shows taken, but it is empty.', a: 'Someone did not check the last guest out. Open the booking and tap Check out.' },
     { q: 'The guest wants to pay part now and the rest later.', a: 'Book or hold as normal, then Record payment for what they paid. The balance shows on their card and in the daily log until it is paid.' },
     { q: 'I need to move a guest to another room.', a: 'Open their booking, Extend stay or change unit, pick the new unit, Save.' },
-    { q: 'How do I earn commission?', a: 'Take the booking in the app (Book now, or Hold + pay link) while signed in with your own username. You earn 1.5% of the whole stay once the guest has paid in full. See it any time under Earnings.' },
+    { q: 'How do I book a website room?', a: 'On Today, tap Make a booking link. Pick the room, pick the dates, tap Confirm, then send the link to the guest. They pay on the website, the booking appears in the app and the commission is yours. If the room is taken, or another guest is paying for it, the app will not make a link.' },
+    { q: 'How do I earn commission?', a: 'Take the booking in the app (Book now, Hold + pay link, or a booking link for a website room) while signed in with your own username. You earn 1.5% of the whole stay once the guest has paid in full. See it any time under Earnings.' },
     { q: 'I forgot my password.', a: 'Ask an admin: they set a new one for you in Settings. Never share your username: bookings you take are counted to it.' },
 ];

@@ -129,6 +129,23 @@ export async function getRoomTypeAvailability(
     return { roomTypes, units, fullDatesByType, freeCountByTypeDate };
 }
 
+// Rooms with a live booking over these dates, read from the bookings themselves. The calendar is the
+// referee; this catches a booking whose nights went missing from it, so its room is never sold again.
+export async function bookedStays(supabase: AdminClient, roomIds: string[], checkIn: string, checkOut: string): Promise<Set<string>> {
+    const out = new Set<string>();
+    if (!roomIds.length) return out;
+    const live = ['confirmed', 'paid', 'checked_in'];
+    const [direct, viaRooms] = await Promise.all([
+        supabase.from('bookings').select('room_id').in('room_id', roomIds).in('status', live).lt('check_in', checkOut).gt('check_out', checkIn),
+        supabase.from('booking_rooms').select('room_id, booking:bookings!inner(status, check_in, check_out)').in('room_id', roomIds)
+            .in('booking.status', live).lt('booking.check_in', checkOut).gt('booking.check_out', checkIn),
+    ]);
+    // a read that failed must never look like "free"
+    if (direct.error || viaRooms.error) throw new Error(`Could not check the bookings: ${(direct.error || viaRooms.error)!.message}`);
+    for (const r of [...(direct.data || []), ...(viaRooms.data || [])]) out.add(r.room_id as string);
+    return out;
+}
+
 // Units of a type that are free for EVERY date in the stay, in a stable
 // order (unit_code) so assignment fills A1 before A2. The booking route
 // walks this list and lets reserveAndVerify settle races per unit.
@@ -163,6 +180,12 @@ export async function findFreeUnits(
         booking?: { expires_at: string | null; status?: string | null } | null;
     }>) {
         if (isBlockedSlot(slot, now)) blocked.add(slot.room_id);
+    }
+
+    if (dates.length) {
+        const last = new Date(`${dates[dates.length - 1]}T00:00:00Z`);
+        const checkOut = new Date(last.getTime() + 86_400_000).toISOString().slice(0, 10);
+        for (const id of await bookedStays(supabase, units.map(u => u.id), dates[0], checkOut)) blocked.add(id);
     }
 
     // a guest still in the room past their check-out makes it unavailable tonight

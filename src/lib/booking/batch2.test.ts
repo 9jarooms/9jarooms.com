@@ -203,7 +203,7 @@ describe('website rooms: the pilot list (14 Dec)', () => {
             ],
             availability: [],
         });
-        (db as any).from = ((orig) => (t: string) => { const q = orig(t); q.order = () => q; q.range = () => q; return q; })((db as any).from.bind(db));
+        (db as any).from = ((orig) => (t: string) => { const q = orig(t); q.order = () => q; q.range = () => q; q.lt = () => q; q.gt = () => q; return q; })((db as any).from.bind(db));
         const dates = ['2030-01-01', '2030-01-02'];
         expect((await findFreeUnits(db, 't', dates)).map(u => u.id)).toEqual(['c1a', 'c1b', 'c1c']);
         expect((await findFreeUnits(db, 't', dates, new Set(['c1a', 'c1b']))).map(u => u.id)).toEqual(['c1a', 'c1b']);

@@ -1,5 +1,6 @@
 'use client';
 
+import { withFee } from '@/lib/booking/paystack-fee';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { LogIn, LogOut, Banknote, CalendarDays, Pencil, ChevronDown, ChevronUp, Trash2, Ban, UserX, Share2, Unlock } from 'lucide-react';
 import {
@@ -258,7 +259,7 @@ export default function BookingSheet({ bookingId, role, today, onClose, onChange
                     )}
                     {b.paystack_authorization_url && (
                         <a
-                            href={waLink(b.guest_phone, `Hello ${b.guest_name}, this is 9jaRooms. Your payment link for ${unitLabel(b.room)} (${fmtDay(b.check_in)} to ${fmtDay(b.check_out)}, ${naira(b.total_amount)}): ${b.paystack_authorization_url}`) || `https://wa.me/?text=${encodeURIComponent(b.paystack_authorization_url)}`}
+                            href={waLink(b.guest_phone, `Hello ${b.guest_name}, this is 9jaRooms. Your payment link for ${unitLabel(b.room)} (${fmtDay(b.check_in)} to ${fmtDay(b.check_out)}, ${naira(withFee(Number(b.link_amount ?? b.total_amount)))} including the Paystack fee): ${b.paystack_authorization_url}`) || `https://wa.me/?text=${encodeURIComponent(b.paystack_authorization_url)}`}
                             target="_blank" rel="noopener noreferrer"
                             className="h-12 w-full rounded-xl bg-[#25D366] text-white font-bold text-[15px] flex items-center justify-center gap-2"
                         >

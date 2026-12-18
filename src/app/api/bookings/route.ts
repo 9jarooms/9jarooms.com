@@ -1,9 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createAdminClient, createSessionClient } from '@/lib/supabase/server';
 import { initializePayment, generateReference } from '@/lib/paystack';
+import { withFee, paystackFee } from '@/lib/booking/paystack-fee';
 import { z } from 'zod';
 import { computeOptions, groupDuplexes, freeDuplexes, type ApartmentLite, type RoomLite, type BookingOption } from '@/lib/booking/options';
-import { findFreeUnits, priceRoomTypeStay, isBlockedSlot } from '@/lib/booking/room-types';
+import { findFreeUnits, priceRoomTypeStay, isBlockedSlot, bookedStays } from '@/lib/booking/room-types';
 import { websiteRoomIds, isAdminUser, websiteOnlyRefusal } from '@/lib/booking/website-rooms';
 import { claimDates, releaseClaim, reclaim, holdExpiry, stayDates, lagosToday, overstayRooms, HOLD_MINUTES, MAX_LOCK_MINUTES, WEBSITE_HOLD_MINUTES } from '@/lib/booking/hold';
 import { notifyCaretakersHold } from '@/lib/booking/notify-caretakers';
@@ -11,6 +12,7 @@ import { pushBooking, pushToAdmins, pushToUser } from '@/lib/push';
 import { audit, checkTransferReference } from '@/lib/booking/crm-ops';
 import { checkStayDates, phoneDigits, ONLINE_MAX_NIGHTS, STAFF_MAX_NIGHTS, TERMS_VERSION } from '@/lib/booking/limits';
 import { applyDiscount, onlineBookingOpen } from '@/lib/booking/quote';
+import { findLink, recordLinkUse, LINK_COOKIE, type BookingLink } from '@/lib/booking/booking-links';
 
 const MAX_VIEWING_HOURS = 24;
 const MAX_OPEN_VIEWINGS = 5;   // per rep, so rooms cannot be tied up "for viewings"
@@ -49,6 +51,8 @@ const bookingSchema = z.object({
     // website guests: the unticked "send me offers" box, and the total they were shown before paying
     marketingConsent: z.boolean().optional(),
     expectedTotal: z.number().min(0).optional().nullable(),
+    // website guests: the staff booking link they came from (its maker earns the commission)
+    linkCode: z.string().max(20).optional().nullable(),
     bookingSource: z.string().optional().nullable(),
     bookingType: z.string().optional().nullable(),
     notes: z.string().max(1000).optional().nullable()
@@ -112,13 +116,16 @@ async function overHoldLimit(supabase: AdminClient, net: string | null, mode: st
 // Unpaid website checkouts on one room type (or whole flats in one building) overlapping a stay.
 // Website holds may never take more than half of a type's free rooms, and one whole flat at a time
 // per building, so nobody can freeze the calendar with fake checkouts (audit 9 Dec, A1-01).
-async function openWebsiteHolds(supabase: AdminClient, scope: { roomTypeId: string } | { propertyId: string }, checkIn: string, checkOut: string) {
-    let q = supabase.from('bookings').select('id', { count: 'exact', head: true })
+// upTo = a booking just made: only checkouts that started before it are counted, so of two guests who
+// tap Pay at the same instant the first always goes through (they used to turn each other away).
+async function openWebsiteHolds(supabase: AdminClient, scope: { roomTypeId: string } | { propertyId: string }, checkIn: string, checkOut: string, upTo?: { id: string; created_at: string }) {
+    let q = supabase.from('bookings').select('id, created_at')
         .is('created_by', null).eq('status', 'pending').gt('expires_at', new Date().toISOString())
         .not('client_ip', 'is', null).lt('check_in', checkOut).gt('check_out', checkIn);
     q = 'roomTypeId' in scope ? q.eq('room_type_id', scope.roomTypeId).eq('booking_mode', 'single') : q.eq('property_id', scope.propertyId).neq('booking_mode', 'single');
-    const { count } = await q;
-    return count || 0;
+    const { data } = await q;
+    const before = (b: { id: string; created_at: string }) => !upTo || (b.id !== upTo.id && (b.created_at < upTo.created_at || (b.created_at === upTo.created_at && b.id < upTo.id)));
+    return (data || []).filter(before).length;
 }
 const BUSY_MESSAGE = 'Other guests are paying for this room type right now. Please try again in a few minutes, or message us on WhatsApp.';
 const CLOSED_MESSAGE = 'Online booking opens soon. Message us on WhatsApp and we will book you in straight away.';
@@ -322,6 +329,9 @@ export async function POST(request: NextRequest) {
                 return NextResponse.json({ success: true, bookingId: same.id, ...first });
             }
         }
+        // the staff member's booking link this guest opened: in the page address, else remembered on their phone
+        const link: BookingLink | null = isInternalBooking ? null
+            : await findLink(supabase, body.linkCode) || await findLink(supabase, request.cookies.get(LINK_COOKIE)?.value);
         // WEBSITE ROOMS (pilot, 14 Dec): ticked rooms are sold only on the website. Staff get the guest's
         // booking link instead; an admin may still book one (moving a guest, a real exception), and a
         // maintenance block is never a sale.
@@ -477,12 +487,15 @@ export async function POST(request: NextRequest) {
                 );
             }
 
-            if (!isInternalBooking) {
+            // a guest sent by staff for this very room type may take the last free room: the limit on
+            // unpaid checkouts is there for strangers, and per-guest limits still apply to everyone
+            if (!isInternalBooking && link?.roomTypeId !== roomType.id) {
                 const open = await openWebsiteHolds(supabase, { roomTypeId: roomType.id }, checkIn, checkOut);
                 webHoldCap = { scope: { roomTypeId: roomType.id }, allowed: Math.max(1, Math.floor((candidates.length + open) / 2)) };
                 if (open >= webHoldCap.allowed) return NextResponse.json({ error: BUSY_MESSAGE }, { status: 429 });
             }
-            const pick = candidates[Math.floor(Math.random() * candidates.length)];
+            // the room staff promised, when it is still free
+            const pick = candidates.find(u => u.id === link?.roomId) || candidates[Math.floor(Math.random() * candidates.length)];
             roomId = pick.id;
             resolvedRoomTypeId = roomType.id;
             roomTypePricing = await priceRoomTypeStay(supabase, roomType, dates);
@@ -705,10 +718,12 @@ export async function POST(request: NextRequest) {
                 .single();
 
             if (bookingError) throw new Error(bookingError.message);
-            if (!isInternalBooking && (await overHoldLimit(supabase, clientNet, mode, { email: guestEmail, phone: guestPhone, userId: user?.id }, true)
-                || (webHoldCap && await openWebsiteHolds(supabase, webHoldCap.scope, checkIn, checkOut) > webHoldCap.allowed))) {
-                await rollbackReservation(supabase, booking.id);
-                return NextResponse.json({ error: WAITING_MESSAGE }, { status: 429 });
+            if (!isInternalBooking) {
+                const mine = await overHoldLimit(supabase, clientNet, mode, { email: guestEmail, phone: guestPhone, userId: user?.id }, true);
+                if (mine || (webHoldCap && await openWebsiteHolds(supabase, webHoldCap.scope, checkIn, checkOut, booking) >= webHoldCap.allowed)) {
+                    await rollbackReservation(supabase, booking.id);
+                    return NextResponse.json({ error: mine ? WAITING_MESSAGE : BUSY_MESSAGE }, { status: 429 });
+                }
             }
 
             // 5. Atomic reservation across ALL consumed rooms (sold + locked).
@@ -738,6 +753,8 @@ export async function POST(request: NextRequest) {
             await supabase.from('booking_rooms').insert(bookingRoomRows);
 
             if (transferHold) return transferHoldResponse(supabase, booking.id, expiresAt, { total: totalAmount, roomId: option.roomIds[0] });
+            // who sent this guest, saved before they can pay
+            if (link) await recordLinkUse(supabase, booking.id, link);
             // 7. Payment — same branch logic as the single path, bundle total.
             if (!isInternalBooking || bookingSource === 'operator' || isHold) {
                 try {
@@ -749,7 +766,7 @@ export async function POST(request: NextRequest) {
 
                     const payment = await initializePayment({
                         email: finalGuestEmail ? finalGuestEmail.trim() : 'booking@9jarooms.com',
-                        amount: totalAmount * 100,
+                        amount: withFee(totalAmount) * 100,   // the guest pays Paystack's fee on top
                         reference: reference,
                         subaccount,
                         callbackUrl: `${origin}/booking/confirm`,
@@ -807,7 +824,7 @@ export async function POST(request: NextRequest) {
         const unavailable = ((slots || []) as unknown as Array<{ status: string; booking?: { expires_at: string | null } | null }>)
             .filter(slot => isBlockedSlot(slot, preNow));
 
-        if (unavailable.length > 0) {
+        if (unavailable.length > 0 || (await bookedStays(supabase, [roomId as string], checkIn, checkOut)).size > 0) {
             return NextResponse.json(
                 { error: `Room not available for selected dates` },
                 { status: 409 }
@@ -943,10 +960,12 @@ export async function POST(request: NextRequest) {
             .single();
 
         if (bookingError) throw new Error(bookingError.message);
-        if (!isInternalBooking && (await overHoldLimit(supabase, clientNet, mode, { email: guestEmail, phone: guestPhone, userId: user?.id }, true)
-            || (webHoldCap && await openWebsiteHolds(supabase, webHoldCap.scope, checkIn, checkOut) > webHoldCap.allowed))) {
-            await rollbackReservation(supabase, booking.id);
-            return NextResponse.json({ error: WAITING_MESSAGE }, { status: 429 });
+        if (!isInternalBooking) {
+            const mine = await overHoldLimit(supabase, clientNet, mode, { email: guestEmail, phone: guestPhone, userId: user?.id }, true);
+            if (mine || (webHoldCap && await openWebsiteHolds(supabase, webHoldCap.scope, checkIn, checkOut, booking) >= webHoldCap.allowed)) {
+                await rollbackReservation(supabase, booking.id);
+                return NextResponse.json({ error: mine ? WAITING_MESSAGE : BUSY_MESSAGE }, { status: 429 });
+            }
         }
 
         // Record the single room in booking_rooms (mirrors the bundle path).
@@ -1023,6 +1042,8 @@ export async function POST(request: NextRequest) {
             await audit(supabase, user.id, booking.id, 'viewing_handed', { to: viewing.name, hours: viewing.hours, when: viewing.when });
         }
         if (transferHold) return transferHoldResponse(supabase, booking.id, expiresAt, { total: totalAmount, roomId, viewingWith: viewing?.name || null });
+        // who sent this guest, saved before they can pay
+        if (link) await recordLinkUse(supabase, booking.id, link);
         // 6. Initialize Paystack for public bookings AND operator bookings (operator sends link to client)
         if (!isInternalBooking || bookingSource === 'operator' || isHold) {
             try {
@@ -1035,7 +1056,7 @@ export async function POST(request: NextRequest) {
 
                 const payment = await initializePayment({
                     email: finalGuestEmail ? finalGuestEmail.trim() : 'booking@9jarooms.com',
-                    amount: totalAmount * 100, // kobo
+                    amount: withFee(totalAmount) * 100, // kobo; the guest pays Paystack's fee on top
                     reference: reference,
                     subaccount: subaccount,
                     callbackUrl: `${origin}/booking/confirm`, // Verifies payment

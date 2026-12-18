@@ -1,5 +1,6 @@
 'use client';
 
+import { paystackFee, withFee } from '@/lib/booking/paystack-fee';
 import { useState, useMemo, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { format } from 'date-fns';
@@ -377,6 +378,7 @@ export default function PropertyDetailClient({ property, rooms, availability, un
                     checkOut: format(checkOut, 'yyyy-MM-dd'),
                     marketingConsent,
                     expectedTotal: payTotal,
+                    linkCode: new URLSearchParams(window.location.search).get('link') || null,   // the staff booking link, if one brought them here
                 }),
             });
             const data = await response.json();
@@ -915,7 +917,8 @@ export default function PropertyDetailClient({ property, rooms, availability, un
                                     )}
                                     {quoteKey && !quoteReady && <p className="text-[13px] text-gray-500">Checking these dates…</p>}
                                     {quoteBlocks && (
-                                        <p className="rounded-lg bg-red-50 px-3 py-2 text-[13px] text-red-700">{liveQuote?.message || 'Not available for these dates.'} Try other dates, or message us on WhatsApp.</p>
+                                        <p className="rounded-lg bg-red-50 px-3 py-2 text-[13px] text-red-700">{liveQuote?.message || 'Not available for these dates.'} Try other dates, or message us on WhatsApp.
+                                            {checkIn && checkOut && <a href={`/rooms?in=${format(checkIn, 'yyyy-MM-dd')}&out=${format(checkOut, 'yyyy-MM-dd')}`} className="mt-1 block font-semibold underline">See other rooms free on these dates</a>}</p>
                                     )}
                                     {!quoteBlocks && (
                                         <>
@@ -952,10 +955,17 @@ export default function PropertyDetailClient({ property, rooms, availability, un
                                                 <ShieldCheck size={16} className="mt-px shrink-0 text-green-600" />
                                                 <span>Not happy with the room when you arrive? Tell us within 1 hour and we move you or refund you in full. By paying you agree to our <a href="/terms" target="_blank" className="underline">booking terms</a>.</span>
                                             </p>
+                                            {payTotal > 0 && (
+                                                <div className="rounded-lg bg-gray-50 px-3 py-2 text-[13px] text-gray-700 space-y-0.5">
+                                                    <p className="flex justify-between"><span>Room</span><span>₦{formatPrice(payTotal)}</span></p>
+                                                    <p className="flex justify-between"><span>Payment fee (Paystack)</span><span>₦{formatPrice(paystackFee(payTotal))}</span></p>
+                                                    <p className="flex justify-between font-semibold text-gray-900"><span>You pay</span><span>₦{formatPrice(withFee(payTotal))}</span></p>
+                                                </div>
+                                            )}
                                             {error && <p className="text-[13px] text-red-600">{error}</p>}
                                             <button type="button" onClick={handleBooking} disabled={!canPay}
                                                 className="flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-green-700 text-[15.5px] font-semibold text-white hover:bg-green-800 disabled:bg-gray-200 disabled:text-gray-500">
-                                                <Lock size={16} /> {isBooking ? 'Opening payment…' : `Pay ₦${formatPrice(payTotal)} securely`}
+                                                <Lock size={16} /> {isBooking ? 'Opening payment…' : `Pay ₦${formatPrice(withFee(payTotal))} securely`}
                                             </button>
                                             <p className="text-center text-[11.5px] text-gray-400">Paid through Paystack. Your room is held for 30 minutes while you pay.</p>
                                         </>

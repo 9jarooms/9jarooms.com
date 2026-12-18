@@ -1,13 +1,14 @@
 'use client';
 
 import { Children, useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
-import { Plus, RefreshCw, Search, ChevronRight, Pencil, EyeOff, ImageOff, AlertTriangle, DoorOpen } from 'lucide-react';
+import { Plus, RefreshCw, Search, ChevronRight, Pencil, EyeOff, ImageOff, AlertTriangle, DoorOpen, Link2 } from 'lucide-react';
 import {
     BookingCard, KindPill, isoToday, fmtDay, naira, balanceOf, owes, shiftIso, cacheGet, fetchCached,
     unitLabel, groupAllUnits, unitPrice, relDayLower,
     type OpsToday, type OpsBooking, type UnitState, useLiveUpdates, syncClock } from './shared';
 import BookingSheet from './BookingSheet';
 import NewBookingSheet, { type NewBookingPreset } from './NewBookingSheet';
+import BookingLinkSheet, { type LinkPreset } from './BookingLinkSheet';
 import UnitSheet from './UnitSheet';
 import FindRoomPanel from './FindRoomPanel';
 import RoomTypeSheet from './RoomTypeSheet';
@@ -33,6 +34,7 @@ export default function OpsApp({ initialTab = 'today', bottomBar = false }: { in
     const [busyId, setBusyId] = useState<string | null>(null);
     const [openBooking, setOpenBooking] = useState<string | null>(null);
     const [newBooking, setNewBooking] = useState<NewBookingPreset | null>(null);
+    const [linkSheet, setLinkSheet] = useState<LinkPreset | null>(null);      // booking link for a website room
     const [unitSheet, setUnitSheet] = useState<string | null>(null);
     const [typeSheet, setTypeSheet] = useState<string | null>(null);
 
@@ -272,7 +274,13 @@ export default function OpsApp({ initialTab = 'today', bottomBar = false }: { in
                         className="w-full h-14 rounded-2xl bg-gray-900 text-white text-[16px] font-semibold flex items-center justify-center gap-2 shadow-sm btn-press">
                         <DoorOpen size={20} /> Walk-in: guest is here now
                     </button>
-                    <p className="-mt-4 text-[12px] text-gray-500 text-center">No key without a booking in the app. It stops the room being sold twice.</p>
+                    {(data.websiteUnits || []).length > 0 && (
+                        <button type="button" onClick={() => setLinkSheet({})}
+                            className="!mt-3 w-full h-14 rounded-2xl bg-green-600 text-white text-[16px] font-semibold flex items-center justify-center gap-2 shadow-sm btn-press">
+                            <Link2 size={20} /> Make a booking link
+                        </button>
+                    )}
+                    <p className="!mt-2 text-[12px] text-gray-500 text-center">No key without a booking in the app. It stops the room being sold twice.</p>
                     <div className="grid grid-cols-4 gap-2">
                         {[
                             { label: 'Free tonight', value: freeTonight, accent: true, go: 'units' as Tab },
@@ -392,7 +400,7 @@ export default function OpsApp({ initialTab = 'today', bottomBar = false }: { in
             )}
 
             {data && tab === 'find' && (
-                <FindRoomPanel data={data} onHold={preset => setNewBooking(preset)} />
+                <FindRoomPanel data={data} onHold={preset => setNewBooking(preset)} onLink={preset => setLinkSheet(preset)} />
             )}
 
             {data && tab === 'units' && (
@@ -425,7 +433,8 @@ export default function OpsApp({ initialTab = 'today', bottomBar = false }: { in
                                         return (
                                             <button key={u.id} type="button" onClick={() => setUnitSheet(u.id)}
                                                 className="w-full flex items-center gap-3 px-4 py-3 text-left active:bg-gray-50">
-                                                <span className="w-12 shrink-0 font-bold text-[15px] text-gray-900">{unitLabel(u)}</span>
+                                                <span className="w-12 shrink-0 font-bold text-[15px] text-gray-900">{unitLabel(u)}
+                                                    {data.websiteUnits?.includes(u.id) && <span className="block text-[10px] font-semibold text-green-700 leading-tight">website</span>}</span>
                                                 <span className="flex-1 min-w-0">
                                                     {st.booking ? (
                                                         <>
@@ -476,8 +485,10 @@ export default function OpsApp({ initialTab = 'today', bottomBar = false }: { in
             )}
             {newBooking && data && (
                 <NewBookingSheet data={data} preset={newBooking}
-                    onClose={() => setNewBooking(null)} onCreated={() => { setNewBooking(null); load(true); }} onRefresh={() => load(true)} />
+                    onClose={() => setNewBooking(null)} onCreated={() => { setNewBooking(null); load(true); }} onRefresh={() => load(true)}
+                    onLink={p => { setNewBooking(null); setLinkSheet(p); }} />
             )}
+            {linkSheet && <BookingLinkSheet preset={linkSheet} onClose={() => setLinkSheet(null)} />}
             {typeSheet && data && typeById.get(typeSheet) && (
                 <RoomTypeSheet
                     type={typeById.get(typeSheet)!}
@@ -499,6 +510,8 @@ export default function OpsApp({ initialTab = 'today', bottomBar = false }: { in
                     blocks={data.blocks}
                     onClose={() => setUnitSheet(null)}
                     onOpenBooking={id => { setUnitSheet(null); setOpenBooking(id); }}
+                    website={!!data.websiteUnits?.includes(unitSheet)} isAdmin={data.role === 'admin'}
+                    onLink={() => { const id = unitSheet; setUnitSheet(null); setLinkSheet({ unitId: id }); }}
                     onNewBooking={() => { const id = unitSheet; setUnitSheet(null); setNewBooking({ unitId: id, mode: 'booking' }); }}
                     onBlock={status => { const id = unitSheet; setUnitSheet(null); setNewBooking({ unitId: id, mode: 'block', blockStatus: status }); }}
                     onChanged={() => load(true)}

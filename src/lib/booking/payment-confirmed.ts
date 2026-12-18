@@ -1,8 +1,10 @@
 import { Resend } from 'resend';
+import { roomMoney } from './paystack-fee';
 import type { createAdminClient } from '@/lib/supabase/server';
 import { reclaim, releaseClaim, roomsOfBooking, stayDates } from '@/lib/booking/hold';
 import { findFreeUnits } from '@/lib/booking/room-types';
 import { websiteRoomIds } from '@/lib/booking/website-rooms';
+import { creditLink } from '@/lib/booking/booking-links';
 
 // Everything that must happen when Paystack says a booking is paid.
 // Called directly from the Paystack webhook and from /api/bookings/verify
@@ -69,7 +71,10 @@ export async function confirmPaidBooking(supabase: Db, input: {
         .eq('paystack_reference', input.reference).eq('paystack_event', 'charge.success').maybeSingle();
     if (existingTx) return { booking, alreadyPaid: true };
 
-    const amount = input.amountKobo != null ? input.amountKobo / 100 : Number(booking.total_amount);
+    // what Paystack took from the guest, and the room money in it (the guest pays Paystack's fee on top
+    // of the room price; only room money goes in the ledger, the balance and the commission)
+    const paid = input.amountKobo != null ? input.amountKobo / 100 : Number(booking.total_amount);
+    const { room: amount, fee } = roomMoney(paid, Number(booking.link_amount ?? booking.total_amount));
     const total = Number(booking.total_amount);
 
     // "Already paid" comes from the money in the ledger BEFORE this payment, never from the status
@@ -93,24 +98,27 @@ export async function confirmPaidBooking(supabase: Db, input: {
     // viewing or maintenance block never gets a Paystack link, and a staff booking's link is for its
     // full price. Such a payment is recorded (the money is real) but never confirms anything: no
     // status change, no "booking confirmed" messages; the owner is told to look at it.
+    // made by staff in the app. A website booking can carry a staff name too (their booking link sold it),
+    // but it stays a website booking: only those record the guest's network.
+    const byStaff = !!booking.created_by && !booking.client_ip;
     const linkAsked = Number(booking.link_amount ?? booking.total_amount);
     const notOurLink = !done && (
         (!booking.paystack_authorization_url && booking.link_amount == null) ||
         booking.booking_source === 'maintenance' ||
-        (!!booking.created_by && amount + 1 < Math.min(linkAsked, Math.max(total - paidBefore, 1))));
+        (byStaff && amount + 1 < Math.min(linkAsked, Math.max(total - paidBefore, 1))));
     if (notOurLink) {
         const { error: ledgerErr } = await supabase.from('booking_payments').insert({
-            booking_id: booking.id, amount, method: 'Paystack', note: `Paid online · ref ${input.reference} · NOT from this booking's payment link`, paystack_reference: input.reference,
+            booking_id: booking.id, amount: paid, method: 'Paystack', note: `Paid online · ref ${input.reference} · NOT from this booking's payment link`, paystack_reference: input.reference,
         });
         if (ledgerErr && !/duplicate|unique/i.test(ledgerErr.message)) throw new Error(`Ledger write failed: ${ledgerErr.message}`);
-        const note = `PAYMENT DID NOT MATCH THE LINK (₦${Math.round(amount).toLocaleString('en-NG')}, ${input.reference}): ${!booking.paystack_authorization_url && booking.link_amount == null ? 'this booking never had a payment link' : booking.booking_source === 'maintenance' ? 'this is a maintenance block' : `the link asked ₦${Math.round(linkAsked).toLocaleString('en-NG')}`}. Nothing was confirmed: check who paid before doing anything.`;
+        const note = `PAYMENT DID NOT MATCH THE LINK (₦${Math.round(paid).toLocaleString('en-NG')}, ${input.reference}): ${!booking.paystack_authorization_url && booking.link_amount == null ? 'this booking never had a payment link' : booking.booking_source === 'maintenance' ? 'this is a maintenance block' : `the link asked ₦${Math.round(linkAsked).toLocaleString('en-NG')}`}. Nothing was confirmed: check who paid before doing anything.`;
         await supabase.from('bookings').update({ notes: [booking.notes, note].filter(Boolean).join('\n') }).eq('id', booking.id);
         const { error: txErr } = await supabase.from('transactions').insert({
-            paystack_reference: input.reference, paystack_event: 'charge.success', amount, currency: 'NGN', status: 'success', booking_id: booking.id, raw_payload: trimPayload(input.raw),
+            paystack_reference: input.reference, paystack_event: 'charge.success', amount: paid, currency: 'NGN', status: 'success', booking_id: booking.id, raw_payload: trimPayload(input.raw),
         });
         if (!txErr) {
             const { pushToAdmins } = await import('@/lib/push');
-            await pushToAdmins(supabase, 'Odd online payment', `${booking.guest_name}: ₦${Math.round(amount).toLocaleString('en-NG')} (${input.reference}) did not come from this booking's link. Nothing was confirmed.`).catch(() => null);
+            await pushToAdmins(supabase, 'Odd online payment', `${booking.guest_name}: ₦${Math.round(paid).toLocaleString('en-NG')} (${input.reference}) did not come from this booking's link. Nothing was confirmed.`).catch(() => null);
         }
         return { booking, alreadyPaid: true };
     }
@@ -129,7 +137,7 @@ export async function confirmPaidBooking(supabase: Db, input: {
     const lateBy = booking.expires_at ? paidAtMs - new Date(booking.expires_at).getTime() : 0;
     const refused = !done && (
         (!!input.currency && input.currency !== 'NGN') ||
-        (!booking.created_by && ['pending', 'expired'].includes(booking.status) && amount + 1 < asked) ||
+        (!byStaff && ['pending', 'expired'].includes(booking.status) && amount + 1 < asked) ||
         ['cancelled', 'no_show'].includes(booking.status) ||
         (['pending', 'expired'].includes(booking.status) && lateBy > 24 * 60 * 60 * 1000));
     if (refused) {
@@ -147,8 +155,8 @@ export async function confirmPaidBooking(supabase: Db, input: {
                 // a website guest is moved only to another website room (staff rooms are the sales team's)
                 // and a staff booking never into one (those are sold only on the website)
                 const web = await websiteRoomIds(supabase);
-                const pool = (await findFreeUnits(supabase, booking.room_type_id, dates, booking.created_by ? null : web))
-                    .filter(u => !booking.created_by || !web?.has(u.id));
+                const pool = (await findFreeUnits(supabase, booking.room_type_id, dates, byStaff ? null : web))
+                    .filter(u => !byStaff || !web?.has(u.id));
                 for (const u of pool) {
                     if ((await reclaim(supabase, booking.id, [u.id], dates, 'booked')).length === 0) { movedTo = u.id; break; }
                 }
@@ -168,7 +176,7 @@ export async function confirmPaidBooking(supabase: Db, input: {
 
     // the money, in the ledger once (unique per Paystack reference)
     const { error: ledgerErr } = await supabase.from('booking_payments').insert({
-        booking_id: booking.id, amount, method: 'Paystack', note: `Paid online · ref ${input.reference}`, paystack_reference: input.reference,
+        booking_id: booking.id, amount, method: 'Paystack', note: `Paid online · ref ${input.reference}${fee ? ` · the guest also paid the ₦${fee.toLocaleString('en-NG')} Paystack fee` : ''}`, paystack_reference: input.reference,
     });
     if (ledgerErr && !/duplicate|unique/i.test(ledgerErr.message)) throw new Error(`Ledger write failed: ${ledgerErr.message}`);
     const { data: rows } = await supabase.from('booking_payments').select('amount').eq('booking_id', booking.id);
@@ -178,7 +186,7 @@ export async function confirmPaidBooking(supabase: Db, input: {
     const notes: string[] = [];
     if (movedTo) notes.push(`PAID AFTER THE LOCK RAN OUT (${input.reference}): first room was taken, moved to another identical room. Tell the guest their room number.`);
     if (done) notes.push(`EXTRA ONLINE PAYMENT (${input.reference}) on a booking that was already fully paid.`);
-    if (refused) notes.push(`PAYMENT NOT ACCEPTED (₦${Math.round(amount).toLocaleString('en-NG')}, ${input.reference}): the booking was ${booking.status === 'cancelled' ? 'cancelled' : ['expired', 'pending'].includes(booking.status) && lateBy > 24 * 60 * 60 * 1000 ? 'long expired' : 'not fully paid'}. Refund or rebook the guest.`);
+    if (refused) notes.push(`PAYMENT NOT ACCEPTED (₦${Math.round(paid).toLocaleString('en-NG')}, ${input.reference}): the booking was ${booking.status === 'cancelled' ? 'cancelled' : ['expired', 'pending'].includes(booking.status) && lateBy > 24 * 60 * 60 * 1000 ? 'long expired' : 'not fully paid'}. Refund or rebook the guest.`);
     if (paidSoFar > total + 1) notes.push(`OVERPAID by ₦${Math.round(paidSoFar - total).toLocaleString('en-NG')} (${input.reference}): refund the difference.`);
     if (paidSoFar + 1 < total) notes.push(`PART-PAID online: ₦${Math.round(amount).toLocaleString('en-NG')} of ₦${Math.round(total).toLocaleString('en-NG')} (${input.reference}).`);
 
@@ -204,15 +212,18 @@ export async function confirmPaidBooking(supabase: Db, input: {
         if (again.length) {
             await releaseClaim(supabase, booking.id);
             await supabase.from('bookings').update({ status: 'cancelled', notes: [booking.notes, ...notes, `ROOM LOST WHILE CONFIRMING (${input.reference}): refund or move the guest.`].filter(Boolean).join('\n') }).eq('id', booking.id);
-            await supabase.from('transactions').insert({ paystack_reference: input.reference, paystack_event: 'charge.success', amount, currency: 'NGN', status: 'success', booking_id: booking.id, raw_payload: trimPayload(input.raw) });
+            await supabase.from('transactions').insert({ paystack_reference: input.reference, paystack_event: 'charge.success', amount: paid, currency: 'NGN', status: 'success', booking_id: booking.id, raw_payload: trimPayload(input.raw) });
             return { booking: { ...booking, status: 'cancelled' }, alreadyPaid: false, refundNeeded: true };
         }
     }
 
+    // the staff member whose booking link this guest used: the booking is theirs from here (My earnings)
+    if (!refundNeeded && !done) booking.created_by = await creditLink(supabase, booking) || booking.created_by;
+
     // logged last: if anything above failed, a retry processes the payment again. Unique per
     // reference: if two confirmations raced, only the one that logs it sends the messages.
     const { error: txErr } = await supabase.from('transactions').insert({
-        paystack_reference: input.reference, paystack_event: 'charge.success', amount, currency: 'NGN',
+        paystack_reference: input.reference, paystack_event: 'charge.success', amount: paid, currency: 'NGN',
         status: 'success', booking_id: booking.id, raw_payload: trimPayload(input.raw),
     });
     if (txErr && /duplicate|unique/i.test(txErr.message)) return { booking, alreadyPaid: true };
