@@ -86,12 +86,16 @@ export function guestEmailHtml(booking: any, caretaker: Caretaker | null, site =
 
     const FONT = "font-family:Helvetica,Arial,sans-serif;mso-line-height-rule:exactly";
     // one style for every piece of text: size, weight, line height and colour always written out
-    const t = (size: number, weight: number, color: string, extra = '') =>
-        `${FONT};font-size:${size}px;line-height:${Math.round(size * 1.45)}px;font-weight:${weight};color:${color};${extra}`;
+    // sizes one step down from the first rebuild (owner, 18 Dec 2026: "still a bit too big for me")
+    const SMALLER: Record<number, number> = { 20: 17, 18: 15, 17: 15, 16: 14, 15: 13, 14: 13, 13: 12, 12: 11, 11: 10 };
+    const t = (size: number, weight: number, color: string, extra = '') => {
+        const px = SMALLER[size] ?? size;
+        return `${FONT};font-size:${px}px;line-height:${Math.round(px * 1.45)}px;font-weight:${weight};color:${color};${extra}`;
+    };
     const bold = (text: string, size = 14, color = '#111827') => `<span style="${t(size, 700, color)}">${text}</span>`;
     const label = (text: string) => `<p style="margin:0 0 6px;${t(11, 700, '#6b7280', 'letter-spacing:1px;text-transform:uppercase;')}">${text}</p>`;
     const btn = (href: string, bg: string, fg: string, border: string, text: string) =>
-        `<td style="padding:0 8px 0 0"><a href="${href}" target="_blank" style="display:inline-block;background-color:${bg};border:1px solid ${border};border-radius:8px;padding:10px 16px;text-decoration:none;${t(14, 700, fg)}">${text}</a></td>`;
+        `<td style="padding:0 8px 0 0"><a href="${href}" target="_blank" style="display:inline-block;background-color:${bg};border:1px solid ${border};border-radius:8px;padding:8px 14px;text-decoration:none;${t(14, 700, fg)}">${text}</a></td>`;
     const row = (k: string, v: string, last = false) =>
         `<tr><td valign="top" style="padding:9px 12px 9px 0;${last ? '' : 'border-bottom:1px solid #eef0f2;'}width:36%;${t(13, 400, '#6b7280')}">${k}</td>`
         + `<td valign="top" align="right" style="padding:9px 0;${last ? '' : 'border-bottom:1px solid #eef0f2;'}${t(14, 700, '#111827', 'word-break:break-word;')}">${v}</td></tr>`;
@@ -99,8 +103,8 @@ export function guestEmailHtml(booking: any, caretaker: Caretaker | null, site =
     const bullet = (text: string) =>
         `<tr><td valign="top" width="14" style="padding:0 0 6px;${t(13, 400, '#9ca3af')}">&#8226;</td><td valign="top" style="padding:0 0 6px;${t(13, 400, '#4b5563')}">${text}</td></tr>`;
     const bullets = (items: string[]) => `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">${items.map(bullet).join('')}</table>`;
-    const block = (inner: string, top = true) =>
-        `<tr><td style="padding:18px 0 0;${top ? '' : ''}">${inner}</td></tr>`;
+    const block = (inner: string) =>
+        `<tr><td style="padding:16px 0 0">${inner}</td></tr>`;
     const paid = `${naira(booking.paid_so_far ?? booking.total_amount)}${nights ? soft(`${nights} night${nights === 1 ? '' : 's'}`) : ''}`;
     const maps = address ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(mapQuery(address, city))}` : '';
     const preheader = `${fmtShort(booking.check_in)} to ${fmtShort(booking.check_out)}${address ? ` · ${address}` : ''}${caretaker ? ` · ${caretaker.name} ${readable(caretaker.phone)}` : ''}`;
@@ -124,12 +128,12 @@ export function guestEmailHtml(booking: any, caretaker: Caretaker | null, site =
 
   <tr><td style="padding:0 4px 14px">
     <table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr>
-      <td valign="middle" style="padding:0 8px 0 0"><img src="${img}/email/mark.png" width="28" height="28" alt="" style="display:block;width:28px;height:28px;border:0"/></td>
+      <td valign="middle" style="padding:0 8px 0 0"><img src="${img}/email/mark.png" width="22" height="22" alt="" style="display:block;width:22px;height:22px;border:0"/></td>
       <td valign="middle" style="${t(18, 700, '#111827')}">9jaRooms</td>
     </tr></table>
   </td></tr>
 
-  <tr><td bgcolor="#ffffff" style="background-color:#ffffff;border:1px solid #e5e7eb;border-radius:12px;padding:22px 20px">
+  <tr><td bgcolor="#ffffff" style="background-color:#ffffff;border:1px solid #e5e7eb;border-radius:12px;padding:18px 16px">
     <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
 
       <tr><td style="padding:0">
@@ -137,7 +141,7 @@ export function guestEmailHtml(booking: any, caretaker: Caretaker | null, site =
         <p style="margin:0;${t(14, 400, '#4b5563')}">Hi ${esc(first)}, your room in ${bold(esc(area || place))} is booked and paid for. Everything you need is below.</p>
       </td></tr>
 
-      ${block(`<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#f0faf3" style="background-color:#f0faf3;border:2px solid #008737;border-radius:10px"><tr><td style="padding:14px 16px">
+      ${block(`<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#f0faf3" style="background-color:#f0faf3;border:2px solid #008737;border-radius:10px"><tr><td style="padding:12px 14px">
         ${label('Address')}
         ${address
             ? `<p style="margin:0 0 4px;${t(17, 700, '#111827')}">${esc(address)}, ${esc(city)}</p>
