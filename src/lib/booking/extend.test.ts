@@ -153,6 +153,24 @@ describe('extend your stay', () => {
         expect(db.tables.availability.filter((c: any) => c.booking_id !== 'first' && c.booking_id !== 'later')).toHaveLength(0);
     });
 
+    it('offers only website rooms: a free room staff sell is never shown, even in the same building', async () => {
+        const T3 = '00000000-0000-4000-8000-0000000000e3';
+        const base = seed().tables;
+        db = seed({
+            room_types: [...base.room_types, { id: T3, property_id: P, name: 'Executive Single Room', price_per_night: 30000, is_active: true }],
+            rooms: [...base.rooms, { id: R(9), unit_code: 'EX 1', name: 'r', property_id: P, room_type_id: T3, is_active: true }],
+            // the guest's room and the website Studio/Big Studio are taken; only the staff-only room is free
+            availability: [...base.availability, ...[R(1), R(2), R(3)].map(r => ({ room_id: r, date: OUT, status: 'booked', booking_id: `x-${r}` }))],
+            bookings: [...base.bookings, ...[R(1), R(2), R(3)].map(r => ({ id: `x-${r}`, room_id: r, status: 'paid', check_in: OUT, check_out: addDays(OUT, 1) }))],
+        });
+        const q = await call({ action: 'quote', nights: 1 });
+        expect(q.quote).toMatchObject({ sameRoom: false, others: [] });
+        // with no website list at all, nothing is offered either
+        db = seed({ site_settings: [{ key: 'online_booking', value: { enabled: true } }], availability: [...base.availability, { room_id: R(1), date: OUT, status: 'booked', booking_id: 'x' }], bookings: [...base.bookings, { id: 'x', room_id: R(1), status: 'paid', check_in: OUT, check_out: addDays(OUT, 1) }] });
+        const q2 = await call({ action: 'quote', nights: 1 });
+        if (q2.quote) expect(q2.quote.others || []).toEqual([]);
+    });
+
     it('when nothing in the building is free, sends the guest to the search for those dates', async () => {
         const busy = [R(1), R(2), R(3)].flatMap(r => [0, 1].map(i => ({ room_id: r, date: addDays(OUT, i), status: 'booked', booking_id: `x-${r}` })));
         db = seed({ availability: [...seed().tables.availability, ...busy], bookings: [...seed().tables.bookings, ...[R(1), R(2), R(3)].map(r => ({ id: `x-${r}`, room_id: r, status: 'paid', check_in: OUT, check_out: addDays(OUT, 2) }))] });

@@ -158,7 +158,7 @@ export function guestEmailHtml(booking: any, caretaker: Caretaker | null, site =
 
       ${caretaker ? block(`${label(person ? 'Your caretaker' : 'Contact us')}
         <p style="margin:0 0 2px;${t(16, 700, '#111827')}">${esc(caretaker.name)} · ${esc(readable(caretaker.phone))}</p>
-        <p style="margin:0 0 12px;${t(13, 400, '#4b5563')}">Call or WhatsApp ${esc(who)} when you are on your way, or for directions.${person ? ` ${esc(person)} will meet you with the keys.` : ''}</p>
+        <p style="margin:0 0 12px;${t(13, 400, '#4b5563')}">${extended ? `Call or WhatsApp ${esc(who)} if you need anything during your stay.` : `Call or WhatsApp ${esc(who)} when you are on your way, or for directions.${person ? ` ${esc(person)} will meet you with the keys.` : ''}`}</p>
         <table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr>${btn(`tel:+${intl(caretaker.phone)}`, '#111827', '#ffffff', '#111827', 'Call')}${btn(`https://wa.me/${intl(caretaker.phone)}`, '#ffffff', '#0b7a3a', '#b7e4c7', 'WhatsApp')}</tr></table>`) : ''}
 
       ${block(`${label('Your stay')}
@@ -170,7 +170,11 @@ export function guestEmailHtml(booking: any, caretaker: Caretaker | null, site =
           ${row('Reference', `<span style="${t(12, 700, '#111827')}">${esc(booking.paystack_reference)}</span>`, true)}
         </table>`)}
 
-      ${block(`${label('Before you arrive')}
+      ${extended ? block(`${label('Before you leave')}
+        ${bullets([
+            `Your new check-out is ${bold(esc(fmtShort(booking.check_out)), 13)} by ${bold(esc(cout), 13)}. Hand the keys back to the caretaker.`,
+            'Leaving later? Ask first. It may cost extra.',
+        ])}`) : block(`${label('Before you arrive')}
         ${bullets([
             `Check-in is from ${bold(esc(cin), 13)}. Message ${esc(who)} before you set off.`,
             `Check-out is by ${bold(esc(cout), 13)}. Hand the keys back to the caretaker.`,
@@ -187,7 +191,7 @@ export function guestEmailHtml(booking: any, caretaker: Caretaker | null, site =
         <p style="margin:0 0 12px;${t(13, 400, '#4b5563')}">Extend your stay online with your reference and phone number. If your room is free, it is yours for the extra nights as soon as you pay.</p>
         <table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr>${btn(extendLink, '#ffffff', '#0b7a3a', '#b7e4c7', 'Extend my stay')}</tr></table>`) : ''}
 
-      ${block(`<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#f6f7f8" style="background-color:#f6f7f8;border-radius:8px"><tr><td style="padding:12px 14px;${t(13, 400, '#4b5563')}">
+      ${extended ? '' : block(`<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#f6f7f8" style="background-color:#f6f7f8;border-radius:8px"><tr><td style="padding:12px 14px;${t(13, 400, '#4b5563')}">
         ${bold('Not happy with your room?', 13)} Tell us within 1 hour of arriving and we will move you to another room of the same kind if one is free, or refund you.
       </td></tr></table>`)}
 
@@ -238,7 +242,7 @@ export function guestEmailText(booking: any, caretaker: Caretaker | null, site =
         '',
         booking.paystack_reference ? `Want to stay longer? Extend your stay here: ${site}/extend?ref=${encodeURIComponent(String(booking.paystack_reference))}` : '',
         '',
-        'Not happy with your room? Tell us within 1 hour of arriving and we will move you to another room of the same kind if one is free, or refund you.',
+        booking.extension ? '' : 'Not happy with your room? Tell us within 1 hour of arriving and we will move you to another room of the same kind if one is free, or refund you.',
         `Booking terms: ${site}/terms`,
     ].filter((l, i, a) => !(l === '' && a[i - 1] === '')).join('\n');
 }

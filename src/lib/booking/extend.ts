@@ -152,10 +152,12 @@ export async function quoteExtension(db: Db, stay: Stay, nights: number): Promis
     }
     // the guest's own room is taken: every other room type of the same building with a room free for
     // ALL those nights, at the price the booking form will charge
-    const web = await websiteRoomIds(db);
+    // ONLY website rooms (owner, 18 Dec 2026): a type is offered only for a free room on the website
+    // list, never one staff sell. No list (or an unreadable one) means nothing is offered here.
+    const web = (await websiteRoomIds(db)) || new Set<string>();
     const { data: rooms } = await db.from('rooms').select('id, room_type_id').eq('property_id', stay.property_id).eq('is_active', true);
     const typeIds = [...new Set(((rooms || []) as { id: string; room_type_id: string | null }[])
-        .filter(r => r.room_type_id && (!web || web.has(r.id))).map(r => r.room_type_id as string))];
+        .filter(r => r.room_type_id && web.has(r.id)).map(r => r.room_type_id as string))];
     const others: OtherRoom[] = [];
     for (const typeId of typeIds) {
         const q = await quoteRoomType(db as never, typeId, checkIn, checkOut, web);
