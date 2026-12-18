@@ -5,7 +5,7 @@ import { reclaim, releaseClaim, roomsOfBooking, stayDates } from '@/lib/booking/
 import { findFreeUnits } from '@/lib/booking/room-types';
 import { websiteRoomIds } from '@/lib/booking/website-rooms';
 import { creditLink } from '@/lib/booking/booking-links';
-import { guestEmailHtml, caretakerFor, type Caretaker } from '@/lib/booking/guest-email';
+import { guestEmailHtml, guestEmailText, caretakerFor, type Caretaker } from '@/lib/booking/guest-email';
 
 // Everything that must happen when Paystack says a booking is paid.
 // Called directly from the Paystack webhook and from /api/bookings/verify
@@ -337,6 +337,7 @@ export async function notifyGuestBookingConfirmed(booking: any, db?: Db): Promis
         to: [to],
         subject: 'Booking Confirmed - 9jaRooms',
         html: guestEmailHtml(booking, caretaker, SITE),
+        text: guestEmailText(booking, caretaker, SITE),
     });
     if (error) {
         console.error('[notifyGuestBookingConfirmed] Resend error:', error);

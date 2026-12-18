@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { guestEmailHtml, caretakerFor, STANDARD_RULES } from './guest-email';
+import { guestEmailHtml, guestEmailText, caretakerFor, STANDARD_RULES } from './guest-email';
 import { cleanTypeName, publicTitle, publicPropertyName, publicDescription } from '@/lib/public-names';
 
 const booking = (over: any = {}) => ({
@@ -63,10 +63,12 @@ describe('the caretaker a guest calls', () => {
 describe('the confirmation email', () => {
     it('has the room, the address, the caretaker, the times and the rules', () => {
         const html = guestEmailHtml(booking(), E);
-        expect(html).toContain('Hi <strong>Amaka Obi</strong>');
-        expect(html).toContain('host you in <strong>Area 2 Garki</strong>');
+        expect(html).toContain('Hi Amaka, your room in');
+        expect(html).toContain('>Area 2 Garki</span> is booked and paid for.');
         expect(html).toContain('Studio · ST3');
-        expect(html).toContain('<strong>Studio in Area 2 Garki</strong><br/>6 Oyo Street, Garki Area 2');
+        expect(html).toContain('Studio in Area 2 Garki · Room ST3');
+        expect(html).toContain('6 Oyo Street, Garki Area 2, Abuja');
+        expect(html).toContain('2 nights');
         expect(html).toContain('Emmanuel · 0704 774 9800');
         expect(html).toContain('href="tel:+2347047749800"');
         expect(html).toContain('href="https://wa.me/2347047749800"');
@@ -93,24 +95,46 @@ describe('the confirmation email', () => {
         expect(none).toContain('Message us before you set off');
         const office = guestEmailHtml(booking(), { name: '9jaRooms', phone: '09067779344' });
         expect(office).toContain('Contact us');
-        expect(office).toContain('Call 9jaRooms');
         expect(office).not.toContain('Your caretaker');
     });
     it('names a room that is its own type once, by its unit', () => {
         const html = guestEmailHtml(booking({ room: { unit_code: 'ST1' }, room_type: { name: 'ST1' } }), E);
         expect(html).toContain('>ST1</td>');
         expect(html).not.toContain('ST1 · ST1');
-        expect(html).toContain('<strong>Area 2 Garki</strong><br/>');
+        expect(html).toContain('>Area 2 Garki · Room ST1</p>');
     });
     it('ignores an area field that is not a place', () => {
         const b = booking(); b.property.area = 'WiFi, Air Conditioning, Generator / Solar Power, TV'; b.property.name = 'Executive Room';
         const html = guestEmailHtml(b, E);
         expect(html).not.toContain('WiFi');
-        expect(html).toContain('host you in <strong>Executive Room</strong>');
+        expect(html).toContain('>Executive Room</span> is booked and paid for.');
     });
     it('says the address is coming when the listing has none', () => {
         const b = booking(); b.property.address = '';
         expect(guestEmailHtml(b, E)).toContain('We will send you the exact address on WhatsApp shortly, or call Emmanuel below.');
+    });
+    it('looks the same in every mail app (Yahoo blew up bold text and headings, 18 Dec 2026)', () => {
+        const b = booking(); b.property.house_rules = 'No pets.'; b.property.check_in_instructions = 'Gate code is with the caretaker.';
+        for (const html of [guestEmailHtml(booking(), E), guestEmailHtml(b, null), guestEmailHtml(booking(), { name: '9jaRooms', phone: '09067779344' })]) {
+            expect(html).toMatch(/^<!DOCTYPE html>/);
+            expect(html).toContain('name="viewport"');
+            expect(html).not.toMatch(/<(h[1-6]|strong|b|ul|li)[\s>]/i);           // tags mail apps size their own way
+            // every element that holds text says its own size
+            for (const m of html.matchAll(/<(p|span|a|td)\b([^>]*)>([^<]*)/g)) {
+                if (!m[3].trim() || m[3].trim() === '&#8226;' && m[1] === 'td' && m[2].includes('font-size')) continue;
+                expect(m[2], `<${m[1]}> "${m[3].trim().slice(0, 30)}" has no font size`).toMatch(/font-size:\d+px/);
+            }
+            expect(html).not.toContain('WHITE.jpg');                              // white-box logo on dark screens
+        }
+    });
+    it('has a plain-text copy with the address, caretaker and dates', () => {
+        const txt = guestEmailText(booking(), E);
+        expect(txt).toContain('6 Oyo Street, Garki Area 2, Abuja');
+        expect(txt).toContain('Emmanuel · 0704 774 9800');
+        expect(txt).toContain('Check-in: ');
+        expect(txt).toContain('9JR-K7M4Q2XW');
+        expect(txt).not.toContain('undefined');
+        expect(txt).not.toContain('<');
     });
     it('cannot be used to slip code into the email', () => {
         const html = guestEmailHtml(booking({ guest_name: '<script>alert(1)</script>"\'' }), { name: '<b>x</b>', phone: '0704 774 9800<script>' });
