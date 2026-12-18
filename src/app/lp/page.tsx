@@ -70,10 +70,6 @@ function Ticks({ items, cross = false }: { items: string[]; cross?: boolean }) {
     );
 }
 
-function DemoNote({ children }: { children: React.ReactNode }) {
-    return <p className="mx-auto mt-6 max-w-[720px] rounded-lg border-2 border-dashed border-[#c9c9c9] bg-[#fafafa] px-4 py-3 text-[0.92rem] leading-[1.5] text-[#666]"><b className="text-[#111]">Demo note:</b> {children}</p>;
-}
-
 const Photo = ({ n, alt, ratio = 'aspect-[4/5]' }: { n: string; alt: string; ratio?: string }) => (
     <div className={`relative ${ratio} w-full overflow-hidden rounded-lg bg-[#eee]`}>
         <Image src={`/lp/studio-${n}.jpg`} alt={alt} fill sizes="(max-width: 720px) 50vw, 360px" className="object-cover" />
@@ -245,8 +241,6 @@ export default async function StudioLandingPage() {
                             <Photo key={n} n={n} alt={alt} ratio="aspect-square" />
                         ))}
                     </div>
-                    <p className={`${D} mt-14 text-[1.6rem] leading-tight text-[#111] sm:text-[2rem] lg:text-center`}>Messages from guests</p>
-                    <DemoNote>real WhatsApp screenshots from guests go here, three side by side. None are made up, so this spot is empty until they are added.</DemoNote>
                     <Cta label={cta} wa={wa} />
                 </div>
             </section>
@@ -377,7 +371,6 @@ export default async function StudioLandingPage() {
                         <p className={P}>We move you to another room of the same kind if one is free. If you would rather leave, we refund you.</p>
                         <p className="mt-4 text-[0.95rem] text-[#666]">*No small print hiding anywhere. <a href="#terms" className="font-bold underline">Read the terms here.</a></p>
                     </div>
-                    <DemoNote>a short guest video review goes in this spot on the template. There is none yet, so it is left out.</DemoNote>
                     <Cta label={cta} wa={wa} />
                 </div>
             </section>
