@@ -122,12 +122,14 @@ export default async function StudioLandingPage() {
             const studio = isStudio(g.name);
             // a room that is not a studio is a single room; say so even when the team named it after its balcony
             const single = !studio && !/single/i.test(g.name);
+            const fallback = studio ? '/lp/studio-0612.jpg' : '/lp/studio-0598.jpg';
             return {
                 slug: g.slug, price: g.price,
                 units: g.members.flatMap(m => m.unitIds.map(u => takenBy.get(u) || [])),
                 title: single ? `Single room in ${g.area}` : g.title,
                 // a listing's first picture is often its designed cover (area name and price written on it), which crops badly on a card
-                image: g.images[1] || g.images[0] || (studio ? '/lp/studio-0612.jpg' : '/lp/studio-0598.jpg'),
+                image: g.images[1] || g.images[0] || fallback,
+                photos: g.images.length ? g.images.slice(0, 16) : [fallback],
                 kind: studio ? 'Private studio. Your own kitchenette and bathroom.' : `${single ? `${g.name}. ` : ''}Your own room. The kitchen and sitting area are shared.`,
                 includes: g.includes?.length ? g.includes : studio ? STUDIO_INCLUDES : [],
             };
@@ -350,7 +352,7 @@ export default async function StudioLandingPage() {
                     <h2 className={`${H2} text-center`}>Book <span className={MARK}>{hasShared ? 'your room' : 'your studio'}</span></h2>
                     <p className="mt-3 text-center text-[1.1rem] text-[#555]">{online ? 'Tell us your dates. We show you every room that is free, and you pay here. It takes two minutes.' : 'Tell us your dates. We show you every room that is free, with the price.'}</p>
                     {rooms.length > 0 ? (
-                        <LpBooking rooms={rooms} whatsapp={whatsapp} accent={G} accentDark={G_DARK} today={today} />
+                        <LpBooking rooms={rooms} whatsapp={whatsapp} accent={G} accentDark={G_DARK} today={today} online={online} />
                     ) : (
                         <div className="mx-auto mt-8 max-w-[560px] rounded-xl border border-[#ddd] bg-white px-5 py-7 text-center">
                             <p className="text-[1.05rem] text-[#444]">Send us your dates and we will book you in.</p>

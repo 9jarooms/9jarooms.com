@@ -165,13 +165,23 @@ export async function findFreeUnits(
     const units = ((unitRows || []) as UnitRow[]).filter(u => !only || only.has(u.id));
     if (units.length === 0) return [];
 
-    const slots = await readAll((from, to) => supabase
-        .from('availability')
-        .select('room_id, date, status, booking:bookings(expires_at, status)')
-        .in('room_id', units.map(u => u.id))
-        .in('date', dates)
-        .order('date').order('room_id')
-        .range(from, to));
+    // the three reads do not depend on each other, so they run together (a search quotes several
+    // room types at once; one after the other, each one waited three round trips longer)
+    const { lagosToday, overstayRooms } = await import('@/lib/booking/hold');
+    const ids = units.map(u => u.id);
+    const checkOut = dates.length ? new Date(new Date(`${dates[dates.length - 1]}T00:00:00Z`).getTime() + 86_400_000).toISOString().slice(0, 10) : null;
+    const [slots, stays, overstay] = await Promise.all([
+        readAll((from, to) => supabase
+            .from('availability')
+            .select('room_id, date, status, booking:bookings(expires_at, status)')
+            .in('room_id', ids)
+            .in('date', dates)
+            .order('date').order('room_id')
+            .range(from, to)),
+        checkOut ? bookedStays(supabase, ids, dates[0], checkOut) : Promise.resolve(new Set<string>()),
+        // a guest still in the room past their check-out makes it unavailable tonight
+        dates.includes(lagosToday()) ? overstayRooms(supabase, ids) : Promise.resolve(new Set<string>()),
+    ]);
 
     const now = new Date();
     const blocked = new Set<string>();
@@ -181,16 +191,8 @@ export async function findFreeUnits(
     }>) {
         if (isBlockedSlot(slot, now)) blocked.add(slot.room_id);
     }
-
-    if (dates.length) {
-        const last = new Date(`${dates[dates.length - 1]}T00:00:00Z`);
-        const checkOut = new Date(last.getTime() + 86_400_000).toISOString().slice(0, 10);
-        for (const id of await bookedStays(supabase, units.map(u => u.id), dates[0], checkOut)) blocked.add(id);
-    }
-
-    // a guest still in the room past their check-out makes it unavailable tonight
-    const { lagosToday, overstayRooms } = await import('@/lib/booking/hold');
-    if (dates.includes(lagosToday())) for (const id of await overstayRooms(supabase, units.map(u => u.id))) blocked.add(id);
+    for (const id of stays) blocked.add(id);
+    for (const id of overstay) blocked.add(id);
 
     return units.filter(u => !blocked.has(u.id));
 }

@@ -4,35 +4,39 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import Image from 'next/image';
 import { addDays, format } from 'date-fns';
 import BookingCalendar from '@/components/BookingCalendar';
-import { CALENDAR_DAYS, phoneDigits } from '@/lib/booking/limits';
+import { CALENDAR_DAYS, phoneDigits, emailSuggestion } from '@/lib/booking/limits';
 import { paystackFee, withFee } from '@/lib/booking/paystack-fee';
 
 // Booking on the sales page itself (owner, 18 Dec 2026): DATES FIRST. The guest picks the dates,
 // the page shows every website room that is free for all of those nights (each kind of room is
 // checked across all of its rooms, in every building), and they pay for the one they want.
 // A room that is not free says so, with the nearest dates it is free.
-// Nothing new happens when money moves: the list comes from /api/search (the /rooms search), the
-// chosen room is checked again by /api/quote and the payment is started by /api/bookings, the same
-// calls the room pages use. WhatsApp stays as the second way in.
+//
+// SPEED (owner, 18 Dec: "it takes way too long"): the page already holds every room's taken nights,
+// so the answer shows the moment the second date is tapped, and the pay form opens the moment a
+// room is tapped. /api/search (the /rooms search) confirms in the background and corrects the
+// list and the price if anything differs; the Pay button waits for that confirmation, and
+// /api/bookings checks everything once more before any money moves. WhatsApp is the second way in.
 
 export type LpRoom = {
     slug: string;
     title: string;          // "Studio in Area 2 Garki"
     price: number;
-    image: string;
+    image: string;          // the card's picture (small)
+    photos: string[];       // every picture of this kind of room, for the viewer
     kind: string;           // "Private studio. Your own kitchenette and bathroom."
     includes: string[];
     units: string[][];      // for each room of this kind, the nights it is taken (no room names)
 };
 
-type Result = { available: boolean; freeRooms: number; total: number | null; reason?: string };
+type Result = { available: boolean; freeRooms: number; total: number | null; reason?: string; propertyId?: string; roomTypeId?: string };
 type Search = { results?: Record<string, Result>; online?: boolean; error?: string };
-type Quote = { available: boolean; propertyId?: string; roomTypeId?: string; total?: number; live?: boolean; online?: boolean; message?: string };
 
 const naira = (n: number) => `₦${Math.round(n).toLocaleString('en-NG')}`;
 const waLink = (n: string, text: string) => `https://wa.me/${n.replace(/[^0-9]/g, '').replace(/^0/, '234')}?text=${encodeURIComponent(text)}`;
 const iso = (d: Date) => format(d, 'yyyy-MM-dd');
 const day = (s: string) => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d); };
+const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 const D = 'lp-d font-bold uppercase';
 const INPUT = 'mt-1 w-full rounded-lg border border-[#d6d6d6] bg-white px-3 py-3 text-[1rem] outline-none focus:border-[#008737]';
 
@@ -44,14 +48,69 @@ function Step({ n, accent, children }: { n: number; accent: string; children: Re
     );
 }
 
-export default function LpBooking({ rooms, whatsapp, accent, accentDark, today }: { rooms: LpRoom[]; whatsapp: string; accent: string; accentDark: string; today: string }) {
+// Every picture of one kind of room, full screen: arrows, swipe, Escape.
+function Photos({ title, photos, start, onClose }: { title: string; photos: string[]; start: number; onClose: () => void }) {
+    const [i, setI] = useState(start);
+    const touch = useRef<number | null>(null);
+    const n = photos.length;
+    const go = (d: number) => setI(x => (x + d + n) % n);
+    useEffect(() => {
+        const key = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); else if (e.key === 'ArrowRight') setI(x => (x + 1) % n); else if (e.key === 'ArrowLeft') setI(x => (x - 1 + n) % n); };
+        window.addEventListener('keydown', key);
+        const was = document.body.style.overflow;
+        document.body.style.overflow = 'hidden';
+        return () => { window.removeEventListener('keydown', key); document.body.style.overflow = was; };
+    }, [n, onClose]);
+    const ARROW = 'absolute top-1/2 z-10 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-full bg-white/15 text-[1.6rem] leading-none text-white backdrop-blur hover:bg-white/30';
+    return (
+        <div role="dialog" aria-modal="true" aria-label={`Photos of the ${title}`} className="fixed inset-0 z-[70] flex flex-col bg-black/95" onClick={onClose}>
+            <div className="flex items-center justify-between gap-3 px-4 py-3 text-white" onClick={e => e.stopPropagation()}>
+                <p className={`${D} min-w-0 truncate text-[1.05rem]`}>{title}</p>
+                <div className="flex shrink-0 items-center gap-4">
+                    <span className="text-[0.95rem] text-white/70">{i + 1} / {n}</span>
+                    <button type="button" onClick={onClose} aria-label="Close photos" className="flex h-10 w-10 items-center justify-center rounded-full bg-white/15 text-[1.3rem] leading-none hover:bg-white/30">✕</button>
+                </div>
+            </div>
+            <div className="relative min-h-0 flex-1" onClick={e => e.stopPropagation()}
+                onTouchStart={e => { touch.current = e.touches[0].clientX; }}
+                onTouchEnd={e => { if (touch.current == null) return; const dx = e.changedTouches[0].clientX - touch.current; touch.current = null; if (Math.abs(dx) > 40) go(dx < 0 ? 1 : -1); }}>
+                {/* the small copy (already loaded for the strip below) shows at once; the large one lands on top of it */}
+                <div key={photos[i]} className="absolute inset-0 bg-contain bg-center bg-no-repeat" style={{ backgroundImage: `url("${thumb(photos[i])}")` }}>
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img src={thumb(photos[i], 1400)} alt={`${title}, photo ${i + 1}`} className="h-full w-full object-contain" />
+                </div>
+                {/* the next one is fetched ahead, so a swipe does not wait */}
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                {n > 1 && <img src={thumb(photos[(i + 1) % n], 1400)} alt="" aria-hidden className="hidden" />}
+                {n > 1 && <button type="button" onClick={() => go(-1)} aria-label="Previous photo" className={`${ARROW} left-3`}>‹</button>}
+                {n > 1 && <button type="button" onClick={() => go(1)} aria-label="Next photo" className={`${ARROW} right-3`}>›</button>}
+            </div>
+            {n > 1 && (
+                <div className="flex gap-2 overflow-x-auto px-4 py-3" onClick={e => e.stopPropagation()}>
+                    {photos.map((src, k) => (
+                        <button key={src} type="button" onClick={() => setI(k)} aria-label={`Photo ${k + 1}`}
+                            className={`relative h-14 w-20 shrink-0 overflow-hidden rounded-md ${k === i ? 'ring-2 ring-white' : 'opacity-55'}`}>
+                            {/* eslint-disable-next-line @next/next/no-img-element */}
+                            <img src={thumb(src)} alt="" className="h-full w-full object-cover" />
+                        </button>
+                    ))}
+                </div>
+            )}
+        </div>
+    );
+}
+
+// a small copy of a listing photo (the storage resizes it): cards and thumbnails never pull the full file
+export function thumb(src: string, width = 420) {
+    return src.includes('/storage/v1/object/public/') ? `${src.replace('/storage/v1/object/public/', '/storage/v1/render/image/public/')}?width=${width}&quality=70` : src;
+}
+
+export default function LpBooking({ rooms, whatsapp, accent, accentDark, today, online }: { rooms: LpRoom[]; whatsapp: string; accent: string; accentDark: string; today: string; online: boolean }) {
     const [checkIn, setCheckIn] = useState<Date | null>(null);
     const [checkOut, setCheckOut] = useState<Date | null>(null);
     const [search, setSearch] = useState<Search | null>(null);
     const [searchFor, setSearchFor] = useState('');
     const [slug, setSlug] = useState('');
-    const [quote, setQuote] = useState<Quote | null>(null);
-    const [quoteFor, setQuoteFor] = useState('');
     const [name, setName] = useState('');
     const [phone, setPhone] = useState('');
     const [email, setEmail] = useState('');
@@ -59,6 +118,7 @@ export default function LpBooking({ rooms, whatsapp, accent, accentDark, today }
     const [error, setError] = useState('');
     const [newTotal, setNewTotal] = useState<{ key: string; total: number } | null>(null);
     const [nudge, setNudge] = useState(false);
+    const [viewing, setViewing] = useState<{ slug: string; at: number } | null>(null);
     const datesRef = useRef<HTMLDivElement>(null);
     const listRef = useRef<HTMLDivElement>(null);
 
@@ -67,16 +127,18 @@ export default function LpBooking({ rooms, whatsapp, accent, accentDark, today }
     const stayKey = nights > 0 ? `${ci}|${co}` : '';
     const pickKey = stayKey && slug ? `${slug}|${stayKey}` : '';
 
-    // what the page already knows about each room's nights: greys out the calendar and finds the
-    // nearest free dates. The server still decides what is free (the search, then the quote).
+    // what the page already knows about each room's nights
     const unitSets = useMemo(() => new Map(rooms.map(r => [r.slug, r.units.map(u => new Set(u))])), [rooms]);
-    const freeHere = (r: LpRoom, start: Date, n: number) => (unitSets.get(r.slug) || []).some(u => { for (let i = 0; i < n; i++) if (u.has(iso(addDays(start, i)))) return false; return true; });
+    const freeUnits = (r: LpRoom, start: Date, n: number) => {
+        const nightsOf = Array.from({ length: n }, (_, i) => iso(addDays(start, i)));
+        return (unitSets.get(r.slug) || []).filter(u => nightsOf.every(d => !u.has(d))).length;
+    };
     const first = day(today), last = addDays(first, CALENDAR_DAYS);
     const nearest = (r: LpRoom, start: Date, n: number): Date | null => {
         for (let k = 1; k <= 60; k++) {
             const later = addDays(start, k), earlier = addDays(start, -k);
-            if (addDays(later, n) <= last && freeHere(r, later, n)) return later;
-            if (earlier >= first && freeHere(r, earlier, n)) return earlier;
+            if (addDays(later, n) <= last && freeUnits(r, later, n) > 0) return later;
+            if (earlier >= first && freeUnits(r, earlier, n) > 0) return earlier;
         }
         return null;
     };
@@ -88,7 +150,10 @@ export default function LpBooking({ rooms, whatsapp, accent, accentDark, today }
             .map(d => ({ id: `lp:${d}`, room_id: 'lp', date: d, status: 'booked' as const, booking_id: null }));
     }, [unitSets]);
 
-    // 1. dates picked: which rooms have one room free for every night, and the price of the stay
+    // wake the server as the page opens, so the first real check is not the slow one
+    useEffect(() => { fetch('/api/search?warm=1').catch(() => { }); }, []);
+
+    // dates picked: the server's answer (one room free for every night, and the exact price)
     useEffect(() => {
         if (!stayKey) return;
         const [a, b] = stayKey.split('|');
@@ -101,35 +166,31 @@ export default function LpBooking({ rooms, whatsapp, accent, accentDark, today }
         return () => { gone = true; };
     }, [stayKey]);
 
-    // 2. room picked: checked again, live, and priced exactly as the payment will be
-    useEffect(() => {
-        if (!pickKey) return;
-        const [g, a, b] = pickKey.split('|');
-        let gone = false;
-        const done = (q: Quote) => { if (!gone) { setQuote(q); setQuoteFor(pickKey); } };
-        fetch(`/api/quote?group=${encodeURIComponent(g)}&in=${a}&out=${b}`)
-            .then(r => r.json().catch(() => null))
-            .then((q: Quote | null) => done(q && typeof q.available === 'boolean' ? q : { available: false, message: 'Could not check this room. Please try again.' }))
-            .catch(() => done({ available: false, message: 'Could not check this room. Please try again.' }));
-        return () => { gone = true; };
-    }, [pickKey]);
-
-    const searching = !!stayKey && searchFor !== stayKey;
-    const found = !!stayKey && !searching ? search : null;
-    const results = found?.results || null;
-    const isFree = (r: LpRoom) => !!results?.[r.slug]?.available;
-    const freeCount = results ? rooms.filter(isFree).length : 0;
+    const confirming = !!stayKey && searchFor !== stayKey;      // the server has not answered yet
+    const found = !!stayKey && !confirming ? search : null;
+    const confirmed = found?.results || null;
+    // shown at once from what the page knows; replaced by the server's answer when it lands
+    const shownResults = useMemo<Record<string, Result> | null>(() => {
+        if (!stayKey || !checkIn) return null;
+        if (confirmed) return confirmed;
+        if (found?.error) return null;
+        return Object.fromEntries(rooms.map(r => { const n = freeUnits(r, checkIn, nights); return [r.slug, { available: n > 0, freeRooms: n, total: n > 0 ? nights * r.price : null }]; }));
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [stayKey, confirmed, found?.error, rooms]);
+    const isFree = (r: LpRoom) => !!shownResults?.[r.slug]?.available;
+    const freeCount = shownResults ? rooms.filter(isFree).length : 0;
     // free rooms first, in the page's order (studios first)
-    const shown = results ? [...rooms.filter(isFree), ...rooms.filter(r => !isFree(r))] : rooms;
+    const shown = shownResults ? [...rooms.filter(isFree), ...rooms.filter(r => !isFree(r))] : rooms;
 
     const room = rooms.find(r => r.slug === slug) || null;
-    const checking = !!pickKey && quoteFor !== pickKey;
-    const ready = !!pickKey && !checking && !!quote;
-    const free = ready && quote!.available && !!quote!.propertyId && !!quote!.roomTypeId;
-    const total = newTotal?.key === pickKey ? newTotal.total : free && typeof quote!.total === 'number' ? quote!.total : room ? results?.[room.slug]?.total ?? nights * room.price : 0;
-    const payOnline = free && !!quote!.online && !!quote!.live;
+    const picked = room ? shownResults?.[room.slug] : null;
+    const sure = room ? confirmed?.[room.slug] : null;          // the server's word on the picked room
+    const total = newTotal?.key === pickKey ? newTotal.total : picked?.total ?? (room ? nights * room.price : 0);
+    const payOnline = found?.online ?? online;
     const phoneOk = !!phoneDigits(phone);
-    const canPay = payOnline && name.trim().length >= 2 && phoneOk && !busy;
+    const emailOk = EMAIL.test(email.trim());
+    const emailFix = email ? emailSuggestion(email) : null;
+    const canPay = payOnline && !!sure?.available && !!sure.propertyId && !!sure.roomTypeId && name.trim().length >= 2 && phoneOk && emailOk && !busy;
     const stayText = checkIn && checkOut ? `${format(checkIn, 'EEE d MMM')} to ${format(checkOut, 'EEE d MMM')}` : '';
     const nightsText = `${nights} night${nights === 1 ? '' : 's'}`;
     const waAsk = waLink(whatsapp, `Hi 9jaRooms, I have a question about your rooms${stayText ? ` for ${stayText}` : ''}.`);
@@ -146,17 +207,18 @@ export default function LpBooking({ rooms, whatsapp, accent, accentDark, today }
     };
 
     const pay = async () => {
-        if (!free || !room) return;
+        if (!room || !sure?.available || !sure.propertyId || !sure.roomTypeId) return;
         if (name.trim().length < 2) return setError('Please enter your full name.');
         if (!phoneOk) return setError('Enter your WhatsApp number, so we can send you the address.');
+        if (!emailOk) return setError('Enter your email. We send your booking confirmation there.');
         setBusy(true); setError('');
         try {
             const res = await fetch('/api/bookings', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
-                    propertyId: quote!.propertyId, roomTypeId: quote!.roomTypeId, mode: 'single',
-                    guestName: name.trim(), guestPhone: phone, guestEmail: email.trim() || null,
+                    propertyId: sure.propertyId, roomTypeId: sure.roomTypeId, mode: 'single',
+                    guestName: name.trim(), guestPhone: phone, guestEmail: email.trim(),
                     checkIn: ci, checkOut: co, marketingConsent: false, expectedTotal: total, linkCode: null,
                 }),
             });
@@ -173,9 +235,12 @@ export default function LpBooking({ rooms, whatsapp, accent, accentDark, today }
     };
 
     const BTN = `${D} flex w-full items-center justify-center rounded-lg px-4 text-white transition disabled:opacity-45`;
+    const seen = viewing ? rooms.find(r => r.slug === viewing.slug) : null;
 
     return (
         <div className="mt-9 grid gap-8 lg:grid-cols-[400px_1fr] lg:items-start lg:gap-10">
+            {seen && viewing && <Photos title={seen.title} photos={seen.photos} start={viewing.at} onClose={() => setViewing(null)} />}
+
             {/* 1. the dates */}
             <div ref={datesRef} className="rounded-2xl border bg-white p-5 shadow-[0_10px_30px_rgba(0,0,0,0.06)] transition lg:sticky lg:top-6"
                 style={{ borderColor: nudge ? accent : '#ddd', boxShadow: nudge ? `0 0 0 3px ${accent}33` : undefined }}>
@@ -191,14 +256,13 @@ export default function LpBooking({ rooms, whatsapp, accent, accentDark, today }
             </div>
 
             {/* 2. the rooms free for those dates, 3. pay */}
-            <div ref={listRef} className="scroll-mt-4">
+            <div ref={listRef} className="scroll-mt-4" data-state={!stayKey ? 'idle' : confirming ? 'instant' : 'confirmed'}>
                 <Step n={2} accent={accent}>{stayKey ? `Rooms for ${stayText}` : 'Choose your room'}</Step>
                 <p className="mt-1.5 text-[0.95rem] text-[#555]">
                     {!stayKey ? 'Pick your dates first. We check every room and show you the ones that are free.'
-                        : searching ? 'Checking every room for your dates…'
-                            : found?.error ? ''
-                                : freeCount > 0 ? `${freeCount} of our ${rooms.length} room types ${freeCount === 1 ? 'is' : 'are'} free for your ${nightsText}.`
-                                    : 'No room is free for those exact dates. Here are the closest dates for each room.'}
+                        : found?.error ? ''
+                            : freeCount > 0 ? `${freeCount} of our ${rooms.length} room types ${freeCount === 1 ? 'is' : 'are'} free for your ${nightsText}.`
+                                : 'No room is free for those exact dates. Here are the closest dates for each room.'}
                 </p>
 
                 {found?.error && (
@@ -208,20 +272,23 @@ export default function LpBooking({ rooms, whatsapp, accent, accentDark, today }
                     </div>
                 )}
 
-                <div className={`mt-4 space-y-3 ${searching ? 'opacity-50' : ''}`}>
+                <div className="mt-4 space-y-3">
                     {shown.map(r => {
-                        const res = results?.[r.slug];
+                        const res = shownResults?.[r.slug];
                         const ok = !!res?.available;
                         const on = r.slug === slug && ok;
-                        const gone = !!results && !ok;
+                        const gone = !!shownResults && !ok;
                         const next = gone && checkIn ? nearest(r, checkIn, nights) : null;
+                        const at = Math.max(0, r.photos.indexOf(r.image));
                         return (
-                            <div key={r.slug} data-room={r.slug} data-free={results ? String(ok) : ''} className="overflow-hidden rounded-xl border-2 bg-white transition"
+                            <div key={r.slug} data-room={r.slug} data-free={shownResults ? String(ok) : ''} className="overflow-hidden rounded-xl border-2 bg-white transition"
                                 style={{ borderColor: on ? accent : '#e2dfd7', boxShadow: on ? `0 4px 0 ${accentDark}` : 'none' }}>
                                 <div className="flex">
-                                    <div className={`relative w-[104px] shrink-0 self-stretch bg-[#eee] sm:w-[190px] ${gone ? 'opacity-50 grayscale' : ''}`}>
-                                        <Image src={r.image} alt={r.title} fill sizes="(max-width: 640px) 104px, 190px" className="object-cover" />
-                                    </div>
+                                    <button type="button" onClick={() => setViewing({ slug: r.slug, at })} aria-label={`See photos of the ${r.title}`}
+                                        className={`relative w-[104px] shrink-0 self-stretch bg-[#eee] sm:w-[190px] ${gone ? 'opacity-60 grayscale' : ''}`}>
+                                        <Image src={thumb(r.image)} alt={r.title} fill sizes="(max-width: 640px) 104px, 190px" className="object-cover" />
+                                        <span className="absolute bottom-1.5 left-1.5 rounded bg-black/70 px-1.5 py-0.5 text-[0.72rem] font-bold text-white sm:text-[0.78rem]">{r.photos.length > 1 ? `${r.photos.length} photos` : 'Photo'}</span>
+                                    </button>
                                     <div className="min-w-0 flex-1 px-3.5 py-3 sm:px-5 sm:py-4">
                                         <p className={`${D} text-[1.12rem] leading-tight sm:text-[1.3rem] ${gone ? 'text-[#777]' : 'text-[#111]'}`}>{r.title}</p>
                                         <p className="mt-1 text-[0.88rem] leading-snug text-[#555] sm:text-[0.95rem]">{r.kind}</p>
@@ -231,9 +298,10 @@ export default function LpBooking({ rooms, whatsapp, accent, accentDark, today }
                                         ) : (
                                             <p className="mt-2 text-[1.05rem] text-[#111]"><b>{naira(r.price)}</b> <span className="text-[#666]">a night</span></p>
                                         )}
-                                        {!results && (
-                                            <button type="button" onClick={askDates} className="mt-2.5 text-[0.95rem] font-bold underline" style={{ color: accent }}>Check my dates</button>
-                                        )}
+                                        <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1">
+                                            <button type="button" onClick={() => setViewing({ slug: r.slug, at })} className="text-[0.95rem] font-bold underline text-[#333]">See photos</button>
+                                            {!shownResults && <button type="button" onClick={askDates} className="text-[0.95rem] font-bold underline" style={{ color: accent }}>Check my dates</button>}
+                                        </div>
                                         {ok && !on && (
                                             <button type="button" onClick={() => { setSlug(r.slug); setError(''); setNewTotal(null); }} className={`${BTN} mt-3 py-3 text-[1rem] tracking-wide sm:max-w-[260px]`}
                                                 style={{ background: accent, boxShadow: `0 4px 0 ${accentDark}` }}>Book this room</button>
@@ -253,55 +321,47 @@ export default function LpBooking({ rooms, whatsapp, accent, accentDark, today }
 
                                 {on && (
                                     <div className="border-t border-[#eee] px-4 py-5 sm:px-5">
-                                        <Step n={3} accent={accent}>{checking ? 'Checking this room…' : free && payOnline ? 'Book and pay' : 'Book your dates'}</Step>
-                                        {ready && !free && (
-                                            <div className="mt-3 rounded-lg bg-red-50 px-3.5 py-3 text-[0.95rem] text-red-700">
-                                                <p>{quote!.message || 'This room was just taken for those nights.'}</p>
-                                                <a href={waFor(r)} target="_blank" rel="noopener noreferrer" className="mt-1 block font-bold underline">Ask us on WhatsApp</a>
-                                            </div>
+                                        <Step n={3} accent={accent}>{payOnline ? 'Book and pay' : 'Book your dates'}</Step>
+                                        {r.includes.length > 0 && (
+                                            <ul className="mt-3 grid gap-x-5 gap-y-1.5 text-[0.93rem] text-[#444] sm:grid-cols-2">
+                                                {r.includes.map(t => <li key={t} className="flex gap-2"><span className="font-bold" style={{ color: accent }}>✓</span><span>{t}</span></li>)}
+                                            </ul>
                                         )}
-                                        {free && (
-                                            <>
-                                                {r.includes.length > 0 && (
-                                                    <ul className="mt-3 grid gap-x-5 gap-y-1.5 text-[0.93rem] text-[#444] sm:grid-cols-2">
-                                                        {r.includes.map(t => <li key={t} className="flex gap-2"><span className="font-bold" style={{ color: accent }}>✓</span><span>{t}</span></li>)}
-                                                    </ul>
-                                                )}
-                                                <div className="mt-4 space-y-1 rounded-lg bg-[#f6f4ef] px-3.5 py-3 text-[0.98rem] text-[#333]">
-                                                    <p className="flex justify-between gap-3"><span>{stayText}</span><span className="shrink-0">{nightsText}</span></p>
-                                                    <p className="flex justify-between"><span>Room</span><span>{naira(total)}</span></p>
-                                                    {payOnline && <p className="flex justify-between"><span>Payment fee (Paystack)</span><span>{naira(paystackFee(total))}</span></p>}
-                                                    <p className="flex justify-between border-t border-[#e2dfd7] pt-1.5 font-bold text-[#111]"><span>{payOnline ? 'You pay' : 'Total'}</span><span>{naira(payOnline ? withFee(total) : total)}</span></p>
+                                        <div className="mt-4 space-y-1 rounded-lg bg-[#f6f4ef] px-3.5 py-3 text-[0.98rem] text-[#333]">
+                                            <p className="flex justify-between gap-3"><span>{stayText}</span><span className="shrink-0">{nightsText}</span></p>
+                                            <p className="flex justify-between"><span>Room</span><span>{naira(total)}</span></p>
+                                            {payOnline && <p className="flex justify-between"><span>Payment fee (Paystack)</span><span>{naira(paystackFee(total))}</span></p>}
+                                            <p className="flex justify-between border-t border-[#e2dfd7] pt-1.5 font-bold text-[#111]"><span>{payOnline ? 'You pay' : 'Total'}</span><span>{naira(payOnline ? withFee(total) : total)}</span></p>
+                                        </div>
+                                        {payOnline ? (
+                                            <div className="mt-4 space-y-3">
+                                                <div className="grid gap-3 sm:grid-cols-2">
+                                                    <label className="block text-[0.9rem] font-medium text-[#333]">Full name
+                                                        <input value={name} onChange={e => setName(e.target.value)} autoComplete="name" className={INPUT} />
+                                                    </label>
+                                                    <label className="block text-[0.9rem] font-medium text-[#333]">WhatsApp number
+                                                        <input value={phone} onChange={e => setPhone(e.target.value)} inputMode="tel" autoComplete="tel" placeholder="0803 123 4567" className={INPUT} />
+                                                        {phone && !phoneOk && <span className="mt-1 block text-[0.85rem] font-normal text-red-600">Enter the full number, at least 10 digits.</span>}
+                                                    </label>
                                                 </div>
-                                                {payOnline ? (
-                                                    <div className="mt-4 space-y-3">
-                                                        <div className="grid gap-3 sm:grid-cols-2">
-                                                            <label className="block text-[0.9rem] font-medium text-[#333]">Full name
-                                                                <input value={name} onChange={e => setName(e.target.value)} autoComplete="name" className={INPUT} />
-                                                            </label>
-                                                            <label className="block text-[0.9rem] font-medium text-[#333]">WhatsApp number
-                                                                <input value={phone} onChange={e => setPhone(e.target.value)} inputMode="tel" autoComplete="tel" placeholder="0803 123 4567" className={INPUT} />
-                                                                {phone && !phoneOk && <span className="mt-1 block text-[0.85rem] font-normal text-red-600">Enter the full number, at least 10 digits.</span>}
-                                                            </label>
-                                                        </div>
-                                                        <label className="block text-[0.9rem] font-medium text-[#333]">Email <span className="font-normal text-[#888]">(optional, for your confirmation)</span>
-                                                            <input value={email} onChange={e => setEmail(e.target.value)} type="email" inputMode="email" autoComplete="email" className={INPUT} />
-                                                        </label>
-                                                        {error && <p className="text-[0.92rem] text-red-600">{error}</p>}
-                                                        <button type="button" onClick={pay} disabled={!canPay} className={`${BTN} py-4 text-[1.15rem] tracking-wide`}
-                                                            style={{ background: accent, boxShadow: `0 5px 0 ${accentDark}` }}>
-                                                            {busy ? 'Opening payment…' : `Pay ${naira(withFee(total))} securely`}
-                                                        </button>
-                                                        <p className="text-center text-[0.82rem] leading-snug text-[#777]">Paid through Paystack. Your room is held for 30 minutes while you pay. You get the address and your caretaker&apos;s number straight after. By paying you agree to our <a href="/terms" target="_blank" className="underline">booking terms</a>.</p>
-                                                    </div>
-                                                ) : (
-                                                    <div className="mt-4">
-                                                        <a href={waFor(r)} target="_blank" rel="noopener noreferrer" className={`${BTN} py-4 text-[1.1rem] tracking-wide`}
-                                                            style={{ background: accent, boxShadow: `0 5px 0 ${accentDark}` }}>Book these dates on WhatsApp</a>
-                                                        <p className="mt-3 text-center text-[0.82rem] leading-snug text-[#777]">Your room and dates are already typed in. We send your payment link there.</p>
-                                                    </div>
-                                                )}
-                                            </>
+                                                <label className="block text-[0.9rem] font-medium text-[#333]">Email <span className="font-normal text-[#888]">(we send your booking confirmation here)</span>
+                                                    <input value={email} onChange={e => setEmail(e.target.value)} type="email" inputMode="email" autoComplete="email" required className={INPUT} />
+                                                    {email && !emailOk && <span className="mt-1 block text-[0.85rem] font-normal text-red-600">Enter a full email address, like name@gmail.com.</span>}
+                                                    {emailFix && <button type="button" onClick={() => setEmail(emailFix)} className="mt-1 block text-left text-[0.85rem] font-normal text-amber-700 underline">Did you mean {emailFix}?</button>}
+                                                </label>
+                                                {error && <p className="text-[0.92rem] text-red-600">{error}</p>}
+                                                <button type="button" onClick={pay} disabled={!canPay} className={`${BTN} py-4 text-[1.15rem] tracking-wide`}
+                                                    style={{ background: accent, boxShadow: `0 5px 0 ${accentDark}` }}>
+                                                    {busy ? 'Opening payment…' : `Pay ${naira(withFee(total))} securely`}
+                                                </button>
+                                                <p className="text-center text-[0.82rem] leading-snug text-[#777]">Paid through Paystack. Your room is held for 30 minutes while you pay. You get the address and your caretaker&apos;s number straight after. By paying you agree to our <a href="/terms" target="_blank" className="underline">booking terms</a>.</p>
+                                            </div>
+                                        ) : (
+                                            <div className="mt-4">
+                                                <a href={waFor(r)} target="_blank" rel="noopener noreferrer" className={`${BTN} py-4 text-[1.1rem] tracking-wide`}
+                                                    style={{ background: accent, boxShadow: `0 5px 0 ${accentDark}` }}>Book these dates on WhatsApp</a>
+                                                <p className="mt-3 text-center text-[0.82rem] leading-snug text-[#777]">Your room and dates are already typed in. We send your payment link there.</p>
+                                            </div>
                                         )}
                                     </div>
                                 )}
@@ -310,7 +370,7 @@ export default function LpBooking({ rooms, whatsapp, accent, accentDark, today }
                     })}
                 </div>
 
-                {results && freeCount === 0 && (
+                {shownResults && freeCount === 0 && (
                     <p className="mt-4 text-[0.98rem] text-[#555]">Need those exact dates? <a href={waAsk} target="_blank" rel="noopener noreferrer" className="font-bold underline" style={{ color: accent }}>Ask us on WhatsApp</a>. We may be able to split your stay between two rooms.</p>
                 )}
             </div>

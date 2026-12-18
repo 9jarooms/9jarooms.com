@@ -15,6 +15,8 @@ export interface StayResult {
     available: boolean;
     freeRooms: number;     // rooms free for every night, in buildings that can take the booking
     total: number | null;  // what the guest pays for the stay (the first building that has a room)
+    propertyId?: string;   // that building and its room type: what a booking form sends to pay
+    roomTypeId?: string;
     reason?: StayQuote['reason'];
 }
 
@@ -53,7 +55,7 @@ async function searchNow(groups: RoomGroup[], checkIn: string, checkOut: string)
         const qs = jobs.map((j, i) => (j.slug === g.slug ? quotes[i] : null)).filter((q): q is StayQuote => !!q);
         const ok = qs.filter(q => q.available);
         out[g.slug] = ok.length
-            ? { available: true, freeRooms: ok.reduce((n, q) => n + q.freeRooms, 0), total: ok[0].total }
+            ? { available: true, freeRooms: ok.reduce((n, q) => n + q.freeRooms, 0), total: ok[0].total, propertyId: ok[0].propertyId, roomTypeId: ok[0].roomTypeId }
             : { available: false, freeRooms: 0, total: null, reason: qs.find(q => q.reason === 'min_stay')?.reason || qs[0]?.reason || 'full' };
     }
     return out;

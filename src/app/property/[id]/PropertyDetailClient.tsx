@@ -344,7 +344,9 @@ export default function PropertyDetailClient({ property, rooms, availability, un
     const quoteBlocks = !!quoteKey && quoteReady && liveQuote?.available === false;
     const emailFix = guestEmail ? emailSuggestion(guestEmail) : null;
     const phoneOk = !!phoneDigits(guestPhone);
-    const canPay = canBook && canEnquire && quoteReady && !quoteBlocks && guestName.trim().length >= 2 && phoneOk && !isBooking;
+    // the confirmation (address, caretaker, times) goes to the guest's email, so it is required (owner, 18 Dec 2026)
+    const emailOk = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(guestEmail.trim());
+    const canPay = canBook && canEnquire && quoteReady && !quoteBlocks && guestName.trim().length >= 2 && phoneOk && emailOk && !isBooking;
 
     const handleBooking = async () => {
         // Duplex bundles let the API pick the concrete free unit (no roomId).
@@ -356,6 +358,10 @@ export default function PropertyDetailClient({ property, rooms, availability, un
         }
         if (!phoneDigits(guestPhone)) {
             setError('Enter your WhatsApp number, so we can send you the address');
+            return;
+        }
+        if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(guestEmail.trim())) {
+            setError('Enter your email. We send your booking confirmation there');
             return;
         }
         if (property.minimum_stay && nights < property.minimum_stay) {
@@ -937,9 +943,10 @@ export default function PropertyDetailClient({ property, rooms, availability, un
                                                 {guestPhone && !phoneOk && <span className="mt-1 block text-[12.5px] text-red-600">Enter the full number, at least 10 digits.</span>}
                                             </label>
                                             <label className="block">
-                                                <span className="text-[13px] font-medium text-gray-700">Email <span className="font-normal text-gray-400">(optional, for your receipt)</span></span>
-                                                <input value={guestEmail} onChange={e => setGuestEmail(e.target.value)} type="email" inputMode="email" autoComplete="email"
+                                                <span className="text-[13px] font-medium text-gray-700">Email <span className="font-normal text-gray-400">(we send your booking confirmation here)</span></span>
+                                                <input value={guestEmail} onChange={e => setGuestEmail(e.target.value)} type="email" inputMode="email" autoComplete="email" required
                                                     className="mt-1 w-full rounded-xl border border-gray-200 px-3 py-2.5 text-[15px] outline-none focus:border-green-500" />
+                                                {guestEmail && !emailOk && <span className="mt-1 block text-[12.5px] text-red-600">Enter a full email address, like name@gmail.com.</span>}
                                                 {emailFix && (
                                                     <button type="button" onClick={() => setGuestEmail(emailFix)} className="mt-1 text-left text-[12.5px] text-amber-700 underline">Did you mean {emailFix}?</button>
                                                 )}

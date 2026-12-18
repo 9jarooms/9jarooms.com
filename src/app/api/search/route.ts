@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createAdminClient } from '@/lib/supabase/admin';
-import { readSearchDates, searchGroups, searchAllowed } from '@/lib/search';
+import { readSearchDates, searchGroups, searchAllowed, cachedGroups } from '@/lib/search';
 import { onlineBookingOpen } from '@/lib/booking/quote';
 
 // GET /api/search?in=YYYY-MM-DD&out=YYYY-MM-DD
@@ -13,6 +13,8 @@ export async function GET(request: NextRequest) {
     const ip = (request.headers.get('x-forwarded-for') || 'local').split(',')[0].trim();
     if (!searchAllowed(ip)) return NextResponse.json({ error: 'Too many searches. Please wait a few minutes.' }, { status: 429 });
     const q = request.nextUrl.searchParams;
+    // the page calls this as it opens: the server and the room list are awake before the guest has picked dates
+    if (q.get('warm')) { await cachedGroups().catch(() => null); return NextResponse.json({ ok: true }); }
     const dates = readSearchDates(q.get('in'), q.get('out'));
     if (!dates) return NextResponse.json({ error: 'Pick your check-in and check-out dates.' }, { status: 400 });
     if ('error' in dates) return NextResponse.json({ error: dates.error }, { status: 400 });

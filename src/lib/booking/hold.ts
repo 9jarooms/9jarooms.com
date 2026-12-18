@@ -171,8 +171,17 @@ export function lagosToday() {
 // nobody else can be put there tonight (the stay has no nights past check-out in the table).
 export async function overstayRooms(supabase: Db, roomIds?: string[]): Promise<Set<string>> {
     const { data } = await supabase.from('bookings').select('room_id, id').eq('status', 'checked_in').lte('check_out', lagosToday());
+    const stays = (data || []) as { id: string; room_id: string }[];
     const ids = new Set<string>();
-    for (const b of data || []) for (const r of await roomsOfBooking(supabase, b as { id: string; room_id: string })) {
+    if (!stays.length) return ids;
+    // the rooms of all those bookings in ONE read (a whole flat holds several rooms): one read per
+    // booking made every search for tonight wait on dozens of round trips (18 Dec 2026)
+    const byBooking = new Map<string, string[]>();
+    for (let i = 0; i < stays.length; i += 100) {
+        const { data: rows } = await supabase.from('booking_rooms').select('booking_id, room_id').in('booking_id', stays.slice(i, i + 100).map(b => b.id));
+        for (const r of (rows || []) as { booking_id: string; room_id: string }[]) byBooking.set(r.booking_id, [...(byBooking.get(r.booking_id) || []), r.room_id]);
+    }
+    for (const b of stays) for (const r of byBooking.get(b.id) || [b.room_id]) {
         if (!roomIds || roomIds.includes(r)) ids.add(r);
     }
     return ids;
