@@ -247,8 +247,8 @@ function BookingConfirmContent() {
                                 className="mb-6 md:mb-8 inline-flex items-center gap-2 rounded-full bg-[#25D366] px-5 py-2.5 text-sm font-semibold text-white">
                                 <MessageCircle size={16} /> Message us on WhatsApp
                             </a>
-                            <Link href="/properties" className="bg-gray-900 text-white px-6 md:px-8 py-2.5 md:py-3 rounded-full text-sm md:text-base font-medium hover:bg-gray-800 transition-colors">
-                                Return to Properties
+                            <Link href="/rooms" className="bg-gray-900 text-white px-6 md:px-8 py-2.5 md:py-3 rounded-full text-sm md:text-base font-medium hover:bg-gray-800 transition-colors">
+                                See our rooms
                             </Link>
                         </div>
                     )}

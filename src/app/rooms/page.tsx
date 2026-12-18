@@ -6,7 +6,8 @@ import GroupCard from '@/components/GroupCard';
 import StaySearch from '@/components/StaySearch';
 import AreaMapLazy from '@/components/AreaMapLazy';
 import { headers } from 'next/headers';
-import { readSearchDates, searchGroups, searchAllowed, cachedGroups, type StayResult } from '@/lib/search';
+import { readSearchDates, searchGroups, searchAllowed, cachedGroups, nearestFreeDates, type StayResult, type NearestFree } from '@/lib/search';
+import { dateRange } from '@/components/GroupCard';
 import { areaInfo, distanceLine } from '@/lib/areas';
 
 export const metadata: Metadata = {
@@ -38,6 +39,20 @@ export default async function RoomsPage({ searchParams }: { searchParams: Promis
     const cheapestFirst = (a: typeof groups[number], b: typeof groups[number]) =>
         (results[a.slug]?.total ?? a.price) - (results[b.slug]?.total ?? b.price);
 
+    // full for these dates: the closest dates each room is free for the same nights (owner, 18 Dec 2026)
+    const nearest: Record<string, NearestFree | null> = searched && notFree.length
+        ? await nearestFreeDates(area, searched.checkIn, searched.nights).catch(() => ({}))
+        : {};
+    const gap = (n: NearestFree | null | undefined) => (n && searched ? Math.abs(Date.parse(n.checkIn) - Date.parse(searched.checkIn)) : Infinity);
+    const closestFirst = [...notFree].sort((a, b) => gap(nearest[a.slug]) - gap(nearest[b.slug]) || cheapestFirst(a, b));
+    const best = closestFirst.map(g => nearest[g.slug]).find(Boolean) || null;
+    // nothing free in the area picked: say which other areas have a room for these dates
+    const elsewhere = searched && area && free.length === 0
+        ? Object.entries(await searchGroups('', searched.checkIn, searched.checkOut).catch(() => ({} as Record<string, StayResult>)))
+            .filter(([, r]) => r.available).map(([slug]) => all.find(g => g.slug === slug)?.area).filter((a): a is string => !!a && a !== area)
+        : [];
+    const otherAreas = [...new Set(elsewhere)];
+
     // the map: one circle per area we have rooms in; a click shows that area (dates kept)
     const keep = searched ? `&in=${searched.checkIn}&out=${searched.checkOut}` : '';
     const mapAreas = areas.flatMap(a => {
@@ -61,7 +76,7 @@ export default async function RoomsPage({ searchParams }: { searchParams: Promis
             <main className="page-enter min-h-[100dvh] bg-[#fafaf8] pt-[76px] pb-24">
                 <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-10">
                     <h1 className="text-[28px] sm:text-4xl font-bold tracking-tight text-gray-900">
-                        {searched ? `Rooms free ${fmt(searched.checkIn)} – ${fmt(searched.checkOut)}` : 'Choose your room'}
+                        {searched ? `Rooms for ${fmt(searched.checkIn)} – ${fmt(searched.checkOut)}` : 'Choose your room'}
                     </h1>
                     <p className="mt-2 max-w-xl text-[15px] text-gray-600">
                         {searched
@@ -97,14 +112,34 @@ export default async function RoomsPage({ searchParams }: { searchParams: Promis
                                                 {[...free].sort(cheapestFirst).map(g => <GroupCard key={g.slug} group={g} stay={results[g.slug]} dates={cardDates} />)}
                                             </div>
                                         ) : (
-                                            <p className="mt-3 max-w-lg text-[15px] text-gray-600">Try other dates{area ? ' or another area' : ''}, or message us on WhatsApp: we may be able to split your stay across two rooms.</p>
+                                            <div className="mt-3 max-w-xl space-y-3">
+                                                {best ? (
+                                                    <>
+                                                        <p className="text-[15px] text-gray-600">Every room is booked for those dates. The closest free dates for {searched.nights} night{searched.nights === 1 ? '' : 's'} are below: tap a room to book it.</p>
+                                                        <Link href={`/rooms?${area ? `area=${encodeURIComponent(area)}&` : ''}in=${best.checkIn}&out=${best.checkOut}`} scroll={false}
+                                                            className="inline-flex items-center gap-2 rounded-full bg-gray-900 px-4 py-2.5 text-[14px] font-semibold text-white hover:bg-gray-800">
+                                                            See every room free {dateRange(best.checkIn, best.checkOut)} →
+                                                        </Link>
+                                                    </>
+                                                ) : (
+                                                    <p className="text-[15px] text-gray-600">Try other dates{area ? ' or another area' : ''}, or message us on WhatsApp: we may be able to split your stay across two rooms.</p>
+                                                )}
+                                                {otherAreas.length > 0 && (
+                                                    <p className="text-[14px] text-gray-600">Free for your dates in another area:{' '}
+                                                        {otherAreas.map((a, i) => (
+                                                            <span key={a}>{i ? ', ' : ''}<Link href={`/rooms?area=${encodeURIComponent(a)}&in=${searched.checkIn}&out=${searched.checkOut}`} className="font-semibold text-green-700 underline">{a}</Link></span>
+                                                        ))}
+                                                    </p>
+                                                )}
+                                            </div>
                                         )}
                                     </section>
                                     {notFree.length > 0 && (
                                         <section className="mt-9">
-                                            <h2 className="text-[13px] font-semibold uppercase tracking-[0.12em] text-gray-500">Not free online for your dates</h2>
+                                            <h2 className="text-[13px] font-semibold uppercase tracking-[0.12em] text-gray-500">{free.length ? 'Full for your dates' : 'Closest free dates'}</h2>
+                                            {free.length > 0 && best && <p className="mt-1 text-[13px] text-gray-500">Each card shows the closest dates that room is free. Tap it to book those dates.</p>}
                                             <div className="mt-3 grid grid-cols-2 gap-3 sm:gap-5 md:grid-cols-3">
-                                                {notFree.map(g => <GroupCard key={g.slug} group={g} stay={results[g.slug]} dates={cardDates} />)}
+                                                {closestFirst.map(g => <GroupCard key={g.slug} group={g} stay={results[g.slug]} dates={cardDates} next={nearest[g.slug]} />)}
                                             </div>
                                         </section>
                                     )}

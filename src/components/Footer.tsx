@@ -24,10 +24,7 @@ export default function Footer() {
                         <p className="text-white/30 text-xs font-semibold uppercase tracking-widest mb-5">Explore</p>
                         <ul className="space-y-3">
                             {[
-                                { label: 'All Properties', href: '/properties' },
-                                { label: 'Budget', href: '/properties?category=budget' },
-                                { label: 'Standard', href: '/properties?category=standard' },
-                                { label: 'Luxury', href: '/properties?category=luxury' },
+                                { label: 'Find a room', href: '/rooms' },
                                 { label: 'Partner With Us', href: '/partner' },
                             ].map(l => (
                                 <li key={l.href}>

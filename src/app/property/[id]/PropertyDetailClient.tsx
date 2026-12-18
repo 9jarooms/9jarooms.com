@@ -465,7 +465,7 @@ export default function PropertyDetailClient({ property, rooms, availability, un
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 pb-28 lg:pb-8">
             {/* Discovery Banner */}
             <a
-                href="/properties"
+                href="/rooms"
                 className="flex items-center justify-between gap-3 mb-6 px-4 py-3 bg-green-50 border border-green-200 rounded-xl hover:bg-green-100 transition-colors group"
             >
                 <div className="flex items-center gap-2.5 min-w-0">
@@ -479,7 +479,7 @@ export default function PropertyDetailClient({ property, rooms, availability, un
 
             {/* Breadcrumb */}
             <nav className="flex items-center gap-2 text-sm text-gray-500 mb-6">
-                <a href="/properties" className="hover:text-gray-900 transition-colors">Properties</a>
+                <a href="/rooms" className="hover:text-gray-900 transition-colors">Properties</a>
                 <ChevronRight size={14} />
                 <span className="text-gray-900 font-medium">{property.name}</span>
             </nav>
@@ -1060,7 +1060,7 @@ export default function PropertyDetailClient({ property, rooms, availability, un
                             <p className="text-sm text-gray-400 mt-1">You might also like these</p>
                         </div>
                         <a
-                            href="/properties"
+                            href="/rooms"
                             className="hidden sm:flex items-center gap-1.5 text-sm font-medium text-green-600 hover:text-green-700 transition-colors"
                         >
                             View all <ChevronRight size={16} />
@@ -1074,7 +1074,7 @@ export default function PropertyDetailClient({ property, rooms, availability, un
                     </div>
 
                     <a
-                        href="/properties"
+                        href="/rooms"
                         className="mt-8 flex items-center justify-center gap-2 w-full py-3.5 bg-green-500 hover:bg-green-600 text-white font-semibold rounded-xl transition-colors"
                     >
                         View all properties in {property.city}

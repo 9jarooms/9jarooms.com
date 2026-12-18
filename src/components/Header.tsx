@@ -5,11 +5,9 @@ import { useState, useEffect } from 'react';
 import { Menu, X, Phone } from 'lucide-react';
 import { usePathname } from 'next/navigation';
 
+// one way to find a room: the date search (owner, 18 Dec 2026)
 const NAV_LINKS = [
-    { label: 'All Rooms', href: '/properties' },
-    { label: 'Budget', href: '/properties?category=budget' },
-    { label: 'Standard', href: '/properties?category=standard' },
-    { label: 'Luxury', href: '/properties?category=luxury' },
+    { label: 'Find a room', href: '/rooms' },
     { label: 'Partner With Us', href: '/partner' },
 ];
 
@@ -44,7 +42,7 @@ export default function Header() {
                         {/* Desktop nav */}
                         <nav className="hidden md:flex items-center gap-1">
                             {NAV_LINKS.map(link => {
-                                const active = pathname === link.href || (link.href !== '/properties' && pathname.startsWith(link.href.split('?')[0]) && link.href.includes(pathname));
+                                const active = pathname === link.href || pathname.startsWith(`${link.href}/`);
                                 return (
                                     <Link
                                         key={link.href}

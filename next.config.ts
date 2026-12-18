@@ -38,6 +38,11 @@ const nextConfig: NextConfig = {
       { source: "/admin/:page(admins|caretakers|operators|settings)/:path*", destination: "/crm/settings", permanent: false },
       // the old call-operator screen is retired too (no operators on the team)
       { source: "/operator/:path*", destination: "/crm/today", permanent: false },
+      // ONE way to find a room (owner, 18 Dec 2026): the old property list did not search by dates the
+      // way /rooms does, so every old link (menus, bookmarks, Google) opens the date search instead.
+      // Area and dates come along; budget/standard/luxury filters are dropped (every room is affordable).
+      { source: "/properties", has: [{ type: "query", key: "check_in", value: "(?<ci>\\d{4}-\\d{2}-\\d{2})" }, { type: "query", key: "check_out", value: "(?<co>\\d{4}-\\d{2}-\\d{2})" }], destination: "/rooms?in=:ci&out=:co", permanent: false },
+      { source: "/properties", destination: "/rooms", permanent: false },
     ];
   },
   async headers() {

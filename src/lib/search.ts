@@ -4,7 +4,9 @@ import { createAdminClient } from '@/lib/supabase/admin';
 import { quoteRoomType, type StayQuote } from '@/lib/booking/quote';
 import { websiteRoomIds } from '@/lib/booking/website-rooms';
 import { checkStayDates, ONLINE_MAX_NIGHTS, CALENDAR_DAYS, addDays } from '@/lib/booking/limits';
-import { lagosToday } from '@/lib/booking/hold';
+import { lagosToday, overstayRooms } from '@/lib/booking/hold';
+import { isBlockedSlot } from '@/lib/booking/room-types';
+import { readAllIn } from '@/lib/supabase/read-all';
 import { loadGroups, type RoomGroup } from '@/lib/groups';
 
 // Search by dates (14 Dec 2026): which room groups have ONE room free for every night of the stay,
@@ -81,3 +83,66 @@ export function searchAllowed(ip: string): boolean {
     tries.set(ip, { count: 1, resetAt: now + 10 * 60 * 1000 });
     return true;
 }
+
+// NEAREST FREE DATES (owner, 18 Dec 2026): when a room is full for the dates a guest searched, show the
+// closest dates it is free for the same number of nights, so they can book from there instead of
+// trying date after date. Reads each website room's taken nights once (the next CALENDAR_DAYS):
+// the availability table, live bookings and a guest still in a room past their check-out (tonight).
+// The group page checks the room again, live, before payment, as for any search.
+export type NearestFree = { checkIn: string; checkOut: string };
+
+async function nearestNow(groups: RoomGroup[], checkIn: string, nights: number): Promise<Record<string, NearestFree | null>> {
+    const supabase = createAdminClient();
+    const today = lagosToday(), until = addDays(today, CALENDAR_DAYS);
+    const ids = groups.flatMap(g => g.members.flatMap(m => m.unitIds));
+    if (!ids.length || nights < 1) return {};
+    type Slot = { room_id: string; date: string; status: string; booking?: { expires_at: string | null; status?: string | null } | null };
+    type Stay = { room_id: string; check_in: string; check_out: string };
+    const live = ['confirmed', 'paid', 'checked_in'];
+    const [slots, direct, viaRooms, over] = await Promise.all([
+        readAllIn(ids, 150, (part, from, to) => supabase.from('availability')
+            .select('room_id, date, status, booking:bookings(expires_at, status)')
+            .in('room_id', part).gte('date', today).lt('date', until)
+            .order('date').order('room_id').range(from, to)) as unknown as Promise<Slot[]>,
+        readAllIn(ids, 150, (part, from, to) => supabase.from('bookings')
+            .select('room_id, check_in, check_out')
+            .in('room_id', part).in('status', live).lt('check_in', until).gt('check_out', today)
+            .order('check_in').range(from, to)) as unknown as Promise<Stay[]>,
+        readAllIn(ids, 150, (part, from, to) => supabase.from('booking_rooms')
+            .select('room_id, booking:bookings!inner(check_in, check_out, status)')
+            .in('room_id', part).in('booking.status', live).lt('booking.check_in', until).gt('booking.check_out', today)
+            .order('room_id').range(from, to)) as unknown as Promise<Array<{ room_id: string; booking: { check_in: string; check_out: string } }>>,
+        overstayRooms(supabase, ids),
+    ]);
+    const now = new Date();
+    const taken = new Map<string, Set<string>>(ids.map(id => [id, new Set<string>()]));
+    for (const s of slots) if (isBlockedSlot(s, now)) taken.get(s.room_id)?.add(s.date);
+    for (const b of [...direct, ...viaRooms.map(v => ({ room_id: v.room_id, ...v.booking }))]) {
+        for (let d = b.check_in < today ? today : b.check_in; d < b.check_out && d < until; d = addDays(d, 1)) taken.get(b.room_id)?.add(d);
+    }
+    for (const id of over) taken.get(id)?.add(today);
+
+    const freeFor = (g: RoomGroup, start: string) => {
+        const stay = Array.from({ length: nights }, (_, i) => addDays(start, i));
+        return g.members.some(m => m.unitIds.some(u => stay.every(d => !taken.get(u)?.has(d))));
+    };
+    const out: Record<string, NearestFree | null> = {};
+    for (const g of groups) {
+        out[g.slug] = null;
+        // a day later, then a day earlier, then two days later... the first stay that fits wins
+        for (let k = 1; k <= 60 && !out[g.slug]; k++) {
+            for (const start of [addDays(checkIn, k), addDays(checkIn, -k)]) {
+                if (start < today || addDays(start, nights) > until) continue;
+                if (freeFor(g, start)) { out[g.slug] = { checkIn: start, checkOut: addDays(start, nights) }; break; }
+            }
+        }
+    }
+    return out;
+}
+
+const cachedNearest = unstable_cache(async (area: string, checkIn: string, nights: number) => {
+    const groups = (await cachedGroups()).filter(g => g.live && (!area || g.area === area));
+    return nearestNow(groups, checkIn, nights);
+}, ['stay-nearest'], { revalidate: 60 });
+
+export const nearestFreeDates = (area: string, checkIn: string, nights: number) => cachedNearest(area, checkIn, nights);

@@ -186,7 +186,7 @@ export default async function HomePage() {
             {/* ─── MOBILE BOTTOM NAV ───────────────────────── */}
             <nav className="md:hidden fixed bottom-0 left-0 right-0 z-50 bg-white/95 backdrop-blur-md border-t border-gray-100" style={{ paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}>
                 <div className="flex items-center justify-around py-2">
-                    <Link href="/properties" className="flex flex-col items-center gap-0.5 px-6 py-1.5 text-gray-400 hover:text-green-600 transition-colors">
+                    <Link href="/rooms" className="flex flex-col items-center gap-0.5 px-6 py-1.5 text-gray-400 hover:text-green-600 transition-colors">
                         <Search size={22} strokeWidth={1.5} />
                         <span className="text-[10px] font-medium">Search</span>
                     </Link>
