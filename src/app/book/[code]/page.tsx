@@ -41,16 +41,20 @@ export default async function BookingLinkPage({ params }: { params: Promise<{ co
                 If you already opened the payment page, finish paying there. Otherwise, if that payment is not finished, the room opens again{state.until ? ` at ${lagosTime(state.until)}` : ' in a few minutes'}. Open this link again then.
             </Notice>;
         } else if (!state.free) {
-            body = <Notice title="Sorry, this room has just been booked" wa={wa}>Someone else booked {room.label} for these dates. Ask the person who sent you this link for another room.</Notice>;
+            body = <Notice title="Sorry, this room is no longer free" wa={wa}>{room.label} is no longer free on these dates. Ask the person who sent you this link for another room.</Notice>;
         } else {
             const price = await linkPrice(db, room, link.checkIn, link.checkOut);
-            const { data: p } = await db.from('properties').select('thumbnail, images').eq('id', room.propertyId).maybeSingle();
+            const [{ data: p }, { data: t }] = await Promise.all([
+                db.from('properties').select('thumbnail, images').eq('id', room.propertyId).maybeSingle(),
+                db.from('room_types').select('images').eq('id', room.roomTypeId).maybeSingle(),
+            ]);
+            const pics = [...((t?.images as string[] | null) || []), p?.thumbnail, ...((p?.images as string[] | null) || [])].filter(Boolean) as string[];
             body = <LinkCheckout
                 code={link.code} roomId={room.id} propertyId={room.propertyId}
                 checkIn={link.checkIn} checkOut={link.checkOut} checkInText={longDay(link.checkIn)} checkOutText={longDay(link.checkOut)}
                 nights={price.nights} total={price.total}
                 room={room.label} typeName={room.typeName} building={room.propertyName} area={room.area}
-                image={p?.thumbnail || (p?.images as string[] | null)?.[0] || null} />;
+                image={pics[0] || null} />;
         }
     }
 

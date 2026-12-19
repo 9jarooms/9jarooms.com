@@ -67,7 +67,7 @@ export default function LinkCheckout(p: Props) {
                 <div className="p-4">
                     <p className="text-[12px] font-bold uppercase tracking-wide text-green-700">Your booking</p>
                     <h1 className="mt-1 text-[19px] font-bold leading-snug text-gray-900">{p.typeName} · Room {p.room}</h1>
-                    <p className="mt-1 flex items-center gap-1.5 text-[13.5px] text-gray-600"><MapPin size={14} className="shrink-0" />{p.building}{p.area ? `, ${p.area}` : ''}</p>
+                    <p className="mt-1 flex items-center gap-1.5 text-[13.5px] text-gray-600"><MapPin size={14} className="shrink-0" />{p.area && !p.area.toLowerCase().includes(p.building.toLowerCase()) ? `${p.building}, ${p.area}` : p.area || p.building}</p>
                     <div className="mt-3 grid grid-cols-2 gap-2 text-[13.5px]">
                         <div className="rounded-xl bg-gray-50 px-3 py-2">
                             <p className="flex items-center gap-1 text-[11.5px] font-semibold uppercase text-gray-400"><CalendarDays size={12} /> Check-in</p>
