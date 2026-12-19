@@ -217,18 +217,30 @@ describe('the staff member who sent the link earns the booking', () => {
         expect(second.status).toBe('paid');
         for (const s of liveHolders().values()) expect([...s]).toEqual([second.id]);
     });
-    it('the short link opens the right room with the dates and remembers who sent it', async () => {
+    it('the short link opens its own checkout page and remembers who sent it', async () => {
         db = seed(1);
         const l = await link();
         const open = (code: string) => openLink(new NextRequest(`http://localhost:3000/b/${code}`), { params: Promise.resolve({ code }) });
         const res = await open(l.code);
-        const to = new URL(res.headers.get('location')!);
-        expect(to.pathname).toBe(`/property/${P}`);
-        expect(Object.fromEntries(to.searchParams)).toEqual({ type: T, in: IN, out: OUT, link: l.code });
+        expect(new URL(res.headers.get('location')!).pathname).toBe(`/book/${l.code}`);
         expect(res.cookies.get('bk_link')?.value).toBe(l.code);
         for (const bad of ['nope', 'zzzzzzzz', "a'b--;;;"]) expect(new URL((await open(bad)).headers.get('location')!).pathname).toBe('/rooms');
-        db.tables.properties[0].is_active = false;       // taken off the website since
-        expect(new URL((await open(l.code)).headers.get('location')!).pathname).toBe('/rooms');
+    });
+    it('the checkout page books exactly the linked room and dates, even while other guests are paying', async () => {
+        db = seed(3);
+        const l = await link();
+        // a stranger is paying for another room of the same kind: strangers are now capped
+        expect((await guest({ roomId: R(2), roomTypeId: undefined })).status).toBe(200);
+        expect((await guest({ roomId: R(3), roomTypeId: undefined })).status).toBe(429);
+        // what /book/CODE sends: the exact room, the link's dates, the link code
+        const res = await guest({ roomId: R(1), roomTypeId: undefined, linkCode: l.code, expectedTotal: 70000 });
+        expect(res.status).toBe(200);
+        const b = db.tables.bookings.find((x: any) => x.room_id === R(1))!;
+        expect(b).toMatchObject({ check_in: IN, check_out: OUT, total_amount: 70000, status: 'pending' });
+        await pay(b);
+        expect(b.created_by).toBe('musa');
+        // that room is gone now: the next guest on the same link is told, never given a second booking
+        expect((await guest({ roomId: R(1), roomTypeId: undefined, linkCode: l.code })).status).toBe(409);
     });
     it('links stop working after a week', async () => {
         db = seed(1);

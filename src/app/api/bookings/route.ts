@@ -862,9 +862,12 @@ export async function POST(request: NextRequest) {
             resolvedRoomTypeId = group.id;
             // the same cap as booking the group itself: a unit id is no way round it (review of A1-01)
             const free = await findFreeUnits(supabase, group.id, dates, webOnly);
-            const open = await openWebsiteHolds(supabase, { roomTypeId: group.id }, checkIn, checkOut);
-            webHoldCap = { scope: { roomTypeId: group.id }, allowed: Math.max(1, Math.floor((free.length + open) / 2)) };
-            if (open >= webHoldCap.allowed) return NextResponse.json({ error: BUSY_MESSAGE }, { status: 429 });
+            // a guest sent by staff for this very room may take it: the cap is there for strangers
+            if (link?.roomId !== room.id) {
+                const open = await openWebsiteHolds(supabase, { roomTypeId: group.id }, checkIn, checkOut);
+                webHoldCap = { scope: { roomTypeId: group.id }, allowed: Math.max(1, Math.floor((free.length + open) / 2)) };
+                if (open >= webHoldCap.allowed) return NextResponse.json({ error: BUSY_MESSAGE }, { status: 429 });
+            }
         }
 
         // a guest still checked in past their check-out date is still in the room tonight

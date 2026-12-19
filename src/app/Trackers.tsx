@@ -7,7 +7,7 @@ import Script from 'next/script';
 // Meta Pixel and Google tag for the public website only. Never on staff pages (next to login cookies
 // and guest data) or the payment page. On the confirmation page they wait until the page has removed
 // the payment reference from the address, so it is never sent to them.
-const PRIVATE = ['/crm', '/dashboard', '/owner', '/operator', '/admin', '/login', '/sign-up', '/account', '/booking/pay', '/forgot-password', '/reset-password', '/extend'];
+const PRIVATE = ['/crm', '/dashboard', '/owner', '/operator', '/admin', '/login', '/sign-up', '/account', '/booking/pay', '/forgot-password', '/reset-password', '/extend', '/book/'];
 
 export default function Trackers() {
     const pathname = usePathname() || '/';
