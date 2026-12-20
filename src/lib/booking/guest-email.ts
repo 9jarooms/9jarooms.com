@@ -9,17 +9,33 @@ type Reader = { from: (t: string) => any };
 
 // Who a guest of this listing calls. Kept in site_settings ("caretaker_contacts": { byProperty, byArea }),
 // because the caretakers table holds shared logins, not the people. Falls back to the office line.
+// The console's Property info page reads the same contacts, so staff see exactly what guests get.
+export type CaretakerContacts = { byProperty: Record<string, Caretaker>; byArea: Record<string, Caretaker>; office: string | null; raw: Record<string, any> };
+
+export async function readCaretakerContacts(db: Reader): Promise<CaretakerContacts> {
+    const { data, error } = await db.from('site_settings').select('key, value').in('key', ['caretaker_contacts', 'contact_whatsapp', 'contact_phone']);
+    if (error) throw new Error(error.message);
+    const rows: Record<string, any> = Object.fromEntries(((data || []) as any[]).map(r => [r.key, r.value]));
+    const c = rows.caretaker_contacts && typeof rows.caretaker_contacts === 'object' ? rows.caretaker_contacts : {};
+    const office = [rows.contact_whatsapp, rows.contact_phone].map(v => (typeof v === 'string' ? v : '')).find(v => digits(v).length >= 10) || null;
+    return { byProperty: c.byProperty || {}, byArea: c.byArea || {}, office, raw: c };
+}
+
+// from: 'property' = set for this listing, 'area' = the area's caretaker, 'office' = nobody set, the office line
+export function pickCaretaker(c: CaretakerContacts, property: { id?: string | null; area?: string | null } | null | undefined): (Caretaker & { from: 'property' | 'area' | 'office' }) | null {
+    const area = (property?.area || '').trim().toLowerCase();
+    const own = property?.id ? c.byProperty[property.id] : undefined;
+    const byArea = Object.entries(c.byArea).find(([k]) => k.trim().toLowerCase() === area)?.[1];
+    for (const [hit, from] of [[own, 'property'], [byArea, 'area']] as const) {
+        if (hit?.phone && digits(hit.phone).length >= 10) return { name: String(hit.name || 'your caretaker').trim(), phone: String(hit.phone), from };
+    }
+    return c.office ? { name: '9jaRooms', phone: c.office, from: 'office' } : null;
+}
+
 export async function caretakerFor(db: Reader, property: { id?: string | null; area?: string | null } | null | undefined): Promise<Caretaker | null> {
     try {
-        const { data } = await db.from('site_settings').select('key, value').in('key', ['caretaker_contacts', 'contact_whatsapp', 'contact_phone']);
-        const rows: Record<string, any> = Object.fromEntries(((data || []) as any[]).map(r => [r.key, r.value]));
-        const c = rows.caretaker_contacts || {};
-        const area = (property?.area || '').trim().toLowerCase();
-        const byArea = Object.entries((c.byArea || {}) as Record<string, Caretaker>).find(([k]) => k.trim().toLowerCase() === area)?.[1];
-        const hit = (property?.id && c.byProperty?.[property.id]) || byArea;
-        if (hit?.phone && digits(hit.phone).length >= 10) return { name: String(hit.name || 'your caretaker').trim(), phone: String(hit.phone) };
-        const office = [rows.contact_whatsapp, rows.contact_phone].map(v => (typeof v === 'string' ? v : '')).find(v => digits(v).length >= 10);
-        return office ? { name: '9jaRooms', phone: office } : null;
+        const hit = pickCaretaker(await readCaretakerContacts(db), property);
+        return hit ? { name: hit.name, phone: hit.phone } : null;
     } catch {
         return null;
     }
