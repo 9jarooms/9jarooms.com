@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Copy, Check, Link2 } from 'lucide-react';
+import { Link2 } from 'lucide-react';
 import BookingLinkSheet from '@/components/ops/BookingLinkSheet';
 
 // Website rooms (pilot, 14 Dec 2026): the rooms sold ONLY on the website. The sales team sends guests a
@@ -20,7 +20,6 @@ export default function WebsiteRoomsClient() {
     const [picked, setPicked] = useState<Set<string>>(new Set());
     const [saving, setSaving] = useState(false);
     const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
-    const [copied, setCopied] = useState(false);
     const [making, setMaking] = useState(false);
 
     const load = useCallback(async () => {
@@ -35,24 +34,6 @@ export default function WebsiteRoomsClient() {
     const saved = useMemo(() => new Set((data?.buildings || []).flatMap(b => b.units.filter(u => u.website).map(u => u.id))), [data]);
     const changed = picked.size !== saved.size || [...picked].some(id => !saved.has(id));
 
-    // the message for the sales team's group chat: what is website-only now
-    const message = useMemo(() => {
-        if (!data) return '';
-        const lines = data.buildings
-            .map(b => ({ b, codes: b.units.filter(u => saved.has(u.id)).map(u => u.code) }))
-            .filter(x => x.codes.length)
-            .map(x => `${x.b.name}: ${x.codes.join(', ')}`);
-        if (!lines.length) return '';
-        return [
-            'WEBSITE-ONLY ROOMS',
-            'From today we do NOT book these rooms on WhatsApp. If a guest wants one, open the app and tap "Make a booking link": pick the room and the dates, then send the guest the link. They pay on the website, the booking shows in the app by itself, and you still earn your commission.',
-            '',
-            ...lines,
-            '',
-            'Every other room: book in the app as usual, and record each booking straight away.',
-        ].join('\n');
-    }, [data, saved]);
-
     const toggle = (id: string) => setPicked(p => { const n = new Set(p); if (n.has(id)) n.delete(id); else n.add(id); return n; });
 
     const save = async () => {
@@ -64,10 +45,6 @@ export default function WebsiteRoomsClient() {
         if (!res.ok) { setNote({ ok: false, text: j.error || 'Could not save' }); return; }
         setNote({ ok: true, text: `Saved: ${j.count} website rooms.` + (j.needAddress?.length ? ` Not on the website yet, because the address is missing: ${j.needAddress.join(', ')}. Add the address (Properties → Edit), then press Save here again.` : '') });
         await load();
-    };
-
-    const copyMessage = async () => {
-        try { await navigator.clipboard.writeText(message); setCopied(true); } catch { window.prompt('Copy this message', message); }
     };
 
     if (error) return <div className="p-6 text-red-700">{error}</div>;
@@ -89,18 +66,6 @@ export default function WebsiteRoomsClient() {
                     {making && <BookingLinkSheet onClose={() => setMaking(false)} />}
                 </div>
             </div>
-
-            {message && (
-                <div className={card}>
-                    <h2 className={head}>Message for the sales group</h2>
-                    <div className="px-5 py-4 space-y-3">
-                        <pre className="whitespace-pre-wrap rounded-lg bg-stone-50 border border-stone-200 p-3 text-[13px] text-stone-700 font-sans">{message}</pre>
-                        <button type="button" onClick={copyMessage} className="h-10 px-4 rounded-lg border border-stone-300 text-[14px] font-semibold flex items-center gap-1.5">
-                            {copied ? <><Check className="h-4 w-4" />Copied</> : <><Copy className="h-4 w-4" />Copy message</>}
-                        </button>
-                    </div>
-                </div>
-            )}
 
             <div className={card}>
                 <h2 className={head}>
