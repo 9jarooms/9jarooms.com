@@ -70,7 +70,7 @@ export async function GET() {
                         id: r.id, code: r.unit_code || r.name, type: t?.name || null,
                         price: Number(t?.price_per_night ?? r.price_per_night ?? 0),
                         website: !!web?.has(r.id), status,
-                        guest: g ? { name: g.name, until: day(g.until), overdue: g.until <= today } : null,
+                        guest: g ? { name: g.name, until: day(g.until), overdue: g.until < today, leavingToday: g.until === today } : null,
                         note: st.free ? null : st.text || null,
                     };
                 })

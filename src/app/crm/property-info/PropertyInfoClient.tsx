@@ -6,7 +6,7 @@ import { Phone, MessageCircle, MapPin, Copy, Check, Search, Pencil, Clock } from
 // Property info (owner, 20 Dec 2026): everything about each building on one page. Search a room code to
 // find its building and caretaker. See /api/crm/property-info.
 
-type Room = { id: string; code: string; type: string | null; price: number; website: boolean; status: 'free' | 'guest' | 'blocked' | 'paying'; guest: { name: string; until: string; overdue: boolean } | null; note: string | null };
+type Room = { id: string; code: string; type: string | null; price: number; website: boolean; status: 'free' | 'guest' | 'blocked' | 'paying'; guest: { name: string; until: string; overdue: boolean; leavingToday: boolean } | null; note: string | null };
 type Building = {
     id: string; name: string; area: string; address: string; live: boolean;
     caretaker: { name: string; phone: string; from: 'property' | 'area' | 'office' } | null;
@@ -18,6 +18,8 @@ const card = 'bg-white rounded-2xl border border-stone-200/80 shadow-[0_1px_3px_
 const digits = (s: string) => s.replace(/\D/g, '');
 const intl = (s: string) => { const d = digits(s); return d.startsWith('234') ? d : d.startsWith('0') ? `234${d.slice(1)}` : d; };
 const readable = (s: string) => { const d = digits(s); const l = d.startsWith('234') ? `0${d.slice(3)}` : d; return l.length === 11 ? `${l.slice(0, 4)} ${l.slice(4, 7)} ${l.slice(7)}` : s; };
+// the buildings staff work with: on the website, or more than one room (the rest are old one-room listings)
+const main = (b: Building) => b.live || b.rooms.length > 1;
 const norm = (s: string) => s.toLowerCase().replace(/[\s_-]/g, '');
 
 const STATUS: Record<Room['status'], { label: string; cls: string }> = {
@@ -46,11 +48,11 @@ export default function PropertyInfoClient() {
     const search = norm(q);
     const shown = useMemo(() => {
         if (!data) return [];
-        if (!search) return data.buildings.filter(b => b.live || showOff);
+        if (!search) return data.buildings.filter(b => main(b) || showOff);
         return data.buildings.filter(b => b.rooms.some(r => norm(r.code).includes(search))
             || norm(b.name).includes(search) || norm(b.area).includes(search) || norm(b.caretaker?.name || '').includes(search));
     }, [data, search, showOff]);
-    const offCount = data?.buildings.filter(b => !b.live).length || 0;
+    const offCount = data?.buildings.filter(b => !main(b)).length || 0;
 
     if (error) return <div className="p-6 text-red-700">{error}</div>;
     if (!data) return <div className="p-6 text-stone-500">Loading…</div>;
@@ -71,7 +73,7 @@ export default function PropertyInfoClient() {
 
             {!search && offCount > 0 && (
                 <button type="button" onClick={() => setShowOff(v => !v)} className="text-[13px] font-semibold text-stone-500 underline">
-                    {showOff ? 'Hide' : 'Show'} {offCount} switched-off listings (old, not on the website)
+                    {showOff ? 'Hide' : 'Show'} {offCount} old one-room listings (not on the website)
                 </button>
             )}
         </div>
@@ -96,7 +98,7 @@ function BuildingCard({ b, search, canEdit, onSaved }: { b: Building; search: st
                     <h2 className="text-[17px] font-bold text-stone-900">{b.name}</h2>
                     <span className="text-[13px] text-stone-500">{b.area}</span>
                     {b.live ? <span className="text-[11.5px] font-semibold text-green-700 bg-green-50 rounded px-1.5">live</span>
-                        : <span className="text-[11.5px] font-semibold text-stone-500 bg-stone-100 rounded px-1.5">switched off</span>}
+                        : <span className="text-[11.5px] font-semibold text-stone-500 bg-stone-100 rounded px-1.5">not on the website</span>}
                 </div>
                 <p className="mt-1 text-[12.5px] text-stone-500">{b.rooms.length} rooms · {free} free tonight{web ? ` · ${web} website rooms` : ''}</p>
             </div>
@@ -165,7 +167,7 @@ function BuildingCard({ b, search, canEdit, onSaved }: { b: Building; search: st
                                     <span className="w-16 shrink-0 font-bold text-stone-900">{r.code}</span>
                                     <span className="min-w-0 flex-1 text-stone-600">
                                         <span className="block truncate">{r.type || 'No group'}{r.price ? ` · ₦${r.price.toLocaleString('en-NG')}` : ''}</span>
-                                        {r.guest && <span className={`block truncate text-[12.5px] ${r.guest.overdue ? 'text-red-700' : 'text-stone-500'}`}>{r.guest.name} · {r.guest.overdue ? `was due out ${r.guest.until}` : `until ${r.guest.until}`}</span>}
+                                        {r.guest && <span className={`block truncate text-[12.5px] ${r.guest.overdue && !r.guest.leavingToday ? 'text-red-700' : 'text-stone-500'}`}>{r.guest.name} · {r.guest.leavingToday ? 'leaving today' : r.guest.overdue ? `was due out ${r.guest.until}` : `until ${r.guest.until}`}</span>}
                                     </span>
                                     {r.website && <span className="shrink-0 text-[11px] font-semibold text-green-700 bg-green-50 rounded px-1.5">website</span>}
                                     <span title={r.note || undefined} className={`shrink-0 rounded-md border px-1.5 py-0.5 text-[11.5px] font-semibold ${s.cls}`}>{s.label}</span>

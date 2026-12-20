@@ -53,7 +53,7 @@ describe('property info', () => {
         expect(oyo.rooms.map((r: any) => r.code)).toEqual(['ST7', 'ST8', 'ST10']);
         const [st7, st8, st10] = oyo.rooms;
         expect(st7).toMatchObject({ website: true, status: 'free', price: 35000 });
-        expect(st8).toMatchObject({ status: 'guest', guest: { name: 'Abdul', overdue: true } });   // not checked out yet
+        expect(st8).toMatchObject({ status: 'guest', guest: { name: 'Abdul', overdue: true, leavingToday: false } });   // not checked out yet
         expect(st10.status).toBe('blocked');
         expect(oyo.discounts).toEqual([{ text: '7+ nights: 10% off', applied: true }, { text: '30+ nights: ₦650,000 for the stay', applied: false }]);
         expect(wuye).toMatchObject({ live: false, minimumStay: 2, houseRules: 'No pets', address: '' });
