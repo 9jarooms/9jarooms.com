@@ -8,6 +8,8 @@ import { isBlockedSlot } from '@/lib/booking/room-types';
 import { lagosToday, overstayRooms } from '@/lib/booking/hold';
 import { CALENDAR_DAYS, addDays } from '@/lib/booking/limits';
 import { onlineBookingOpen } from '@/lib/booking/quote';
+import Header from '@/components/Header';
+import Footer from '@/components/Footer';
 import LpVideo from '../lp/LpVideo';
 import LpBooking, { type LpRoom } from '../lp/LpBooking';
 
@@ -21,7 +23,11 @@ import LpBooking, { type LpRoom } from '../lp/LpBooking';
 // for, FAQ, two options); the LOOK is the main website's (owner, 20 Dec: "match our original website"):
 // its font, white header, photo hero, green strip, rounded white cards and dark green block. Rooms that
 // are not website rooms are shown on both pages and asked for on WhatsApp, never sold online.
-// Not linked from the site, not indexed.
+// /stay and /stay/book are not linked from the site and not indexed.
+// THE HOME PAGE (owner, 20 Dec 2026: "put the same as the main 9jaRooms website at .com"): 9jarooms.com
+// itself now shows the WhatsApp version (`site`), with the site's own menu and footer so guests, staff
+// and partners can still sign in and reach /rooms. Its WhatsApp messages carry Ref WEB-W, so the team
+// can tell a website visitor from an ad visitor (STAY-W).
 
 const G = '#008737';          // 9jaRooms green (the site's green-500)
 const G_DARK = '#005A23';
@@ -72,7 +78,7 @@ function Ticks({ items, cross = false }: { items: string[]; cross?: boolean }) {
     );
 }
 
-export default async function StayPage({ mode }: { mode: 'whatsapp' | 'book' }) {
+export default async function StayPage({ mode, site = false }: { mode: 'whatsapp' | 'book'; site?: boolean }) {
     const db = createAdminClient();
     let whatsapp = '+234 911 110 1012';
     let online = false;
@@ -136,8 +142,8 @@ export default async function StayPage({ mode }: { mode: 'whatsapp' | 'book' }) 
     const prices = rooms.map(r => r.price);
     const FROM = naira(prices.length ? Math.min(...prices) : 30000);
     const areas = new Set(rooms.map(r => r.title.split(' in ').pop()));
-    const page = mode === 'book' ? 'stay-book' : 'stay-whatsapp';
-    const refCode = mode === 'book' ? 'STAY-B' : 'STAY-W';
+    const page = site ? 'home' : mode === 'book' ? 'stay-book' : 'stay-whatsapp';
+    const refCode = site ? 'WEB-W' : mode === 'book' ? 'STAY-B' : 'STAY-W';
     const wa = waLink(whatsapp, `Hi 9jaRooms, I have a question about your rooms in Abuja. (Ref: ${refCode})`);
     const cta = book ? 'Check my dates and book' : 'See the rooms';
     const ctaSub = book ? 'See every room that is free and pay here in two minutes.' : 'Pick your dates and a room. It goes to us on WhatsApp in one tap.';
@@ -183,6 +189,7 @@ export default async function StayPage({ mode }: { mode: 'whatsapp' | 'book' }) 
 
     return (
         <div className="min-h-[100dvh] bg-[#fafaf8] pb-20 sm:pb-0" data-page={page}>
+            {site ? <Header /> : (<>
             {/* header: the site's, without the menu (an ad page keeps the guest on the rooms) */}
             <header className="sticky top-0 z-50 border-b border-black/[0.06] bg-white/95 shadow-sm backdrop-blur-md">
                 <div className={`${WRAP} flex h-[60px] items-center justify-between`}>
@@ -193,10 +200,11 @@ export default async function StayPage({ mode }: { mode: 'whatsapp' | 'book' }) 
                     </div>
                 </div>
             </header>
+            </>)}
 
             <main>
                 {/* hero: the site's photo hero, on one of our own rooms */}
-                <section className="relative flex flex-col items-center justify-center text-center" style={{ minHeight: 'clamp(440px, 62vh, 640px)' }}>
+                <section className={`relative flex flex-col items-center justify-center text-center ${site ? 'pt-[60px]' : ''}`} style={{ minHeight: 'clamp(440px, 62vh, 640px)' }}>
                     <div className="absolute inset-0 overflow-hidden">
                         <Image src="/lp/studio-0631.jpg" alt="One of our studios in Garki" fill priority quality={80} sizes="100vw" className="object-cover object-center" />
                         <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-black/40 to-black/20" />
@@ -378,10 +386,12 @@ export default async function StayPage({ mode }: { mode: 'whatsapp' | 'book' }) 
                 </section>
             </main>
 
+            {site ? <Footer /> : (<>
             <footer className="py-8 text-center" style={{ background: INK }}>
                 <p className="inline-flex items-center gap-1 text-[13px] text-white/60"><MapPin size={13} /> 9jaRooms · Budget-friendly rooms in Abuja</p>
                 <p className="mx-auto mt-3 max-w-[60ch] px-5 text-[12px] text-white/35">Prices are per night and can change. Rooms are held only once paid for. This site is not part of, or endorsed by, Facebook or Meta.</p>
             </footer>
+            </>)}
 
             {/* sticky button on phones */}
             <div className="fixed inset-x-0 bottom-0 z-40 border-t border-black/[0.06] bg-white/95 px-3 py-2.5 backdrop-blur-md sm:hidden">
