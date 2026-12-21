@@ -17,6 +17,7 @@ import LpBooking, { type LpRoom } from '../lp/LpBooking';
 // same page except for the last step:
 //   /stay       (mode 'whatsapp') the guest picks dates and a room, and one tap sends "I am looking for
 //               [room] from [dates], [N nights]" to the team on WhatsApp. Meta event: Lead.
+//   /lp         (mode 'book', only the website rooms) the pay-online page ads will use; Ref LP-B.
 //   /stay/book  (mode 'book') the guest picks dates and a room and pays here through Paystack.
 //               Meta event: Purchase (sent when the money is confirmed).
 // The sections follow the "lp" skill (promise, video, rooms, old vs new, 3 steps, promise, who it is
@@ -78,7 +79,7 @@ function Ticks({ items, cross = false }: { items: string[]; cross?: boolean }) {
     );
 }
 
-export default async function StayPage({ mode, site = false }: { mode: 'whatsapp' | 'book'; site?: boolean }) {
+export default async function StayPage({ mode, site = false, only, tag }: { mode: 'whatsapp' | 'book'; site?: boolean; only?: 'web'; tag?: { page: string; ref: string } }) {
     const db = createAdminClient();
     let whatsapp = '+234 911 110 1012';
     let online = false;
@@ -92,7 +93,8 @@ export default async function StayPage({ mode, site = false }: { mode: 'whatsapp
         // every room we run; the website ones carry their free nights and can be paid for online
         const [all, web] = await Promise.all([loadGroups({ allRooms: true }), loadGroups()]);
         const webBySlug = new Map(web.filter(g => g.live).map(g => [g.slug, g]));
-        const live = all.filter(g => g.live).sort((a, b) => a.price - b.price || Number(isStudio(b.name)) - Number(isStudio(a.name)));
+        // /lp (owner, 20 Dec 2026: "the lp should show the website rooms"): only the rooms a guest can pay for online
+        const live = (only === 'web' ? web : all).filter(g => g.live).sort((a, b) => a.price - b.price || Number(isStudio(b.name)) - Number(isStudio(a.name)));
         const until = addDays(today, CALENDAR_DAYS);
         type Slot = { room_id: string; date: string; status: string; booking?: { expires_at: string | null; status?: string | null } | null };
         const slots = await readAllIn([...webBySlug.values()].flatMap(g => g.members.flatMap(m => m.unitIds)), 150, (part, from, to) => db
@@ -142,8 +144,8 @@ export default async function StayPage({ mode, site = false }: { mode: 'whatsapp
     const prices = rooms.map(r => r.price);
     const FROM = naira(prices.length ? Math.min(...prices) : 30000);
     const areas = new Set(rooms.map(r => r.title.split(' in ').pop()));
-    const page = site ? 'home' : mode === 'book' ? 'stay-book' : 'stay-whatsapp';
-    const refCode = site ? 'WEB-W' : mode === 'book' ? 'STAY-B' : 'STAY-W';
+    const page = tag?.page || (site ? 'home' : mode === 'book' ? 'stay-book' : 'stay-whatsapp');
+    const refCode = tag?.ref || (site ? 'WEB-W' : mode === 'book' ? 'STAY-B' : 'STAY-W');
     const wa = waLink(whatsapp, `Hi 9jaRooms, I have a question about your rooms in Abuja. (Ref: ${refCode})`);
     const cta = book ? 'Check my dates and book' : 'See the rooms';
     const ctaSub = book ? 'See every room that is free and pay here in two minutes.' : 'Pick your dates and a room. It goes to us on WhatsApp in one tap.';
@@ -176,7 +178,7 @@ export default async function StayPage({ mode, site = false }: { mode: 'whatsapp
         ['Is there a pool, a gym or room service?', 'No. These are clean, private rooms at a fair price. If you want hotel extras, a hotel is the better choice.'],
         ['Can I have a party or bring a crowd?', 'No. No parties or loud music, quiet hours are after 10 PM, and only the guests on the booking stay overnight.'],
         book
-            ? ['How do I pay?', 'Pick your dates on this page, choose a room that is free, enter your name and WhatsApp number, and pay by card or bank transfer through Paystack. Paystack’s fee is shown before you pay. Some rooms are booked on WhatsApp instead: those say so.']
+            ? ['How do I pay?', 'Pick your dates on this page, choose a room that is free, enter your name and WhatsApp number, and pay by card or bank transfer through Paystack. Paystack’s fee is shown before you pay.' + (only === 'web' ? '' : ' Some rooms are booked on WhatsApp instead: those say so.')]
             : ['How do I pay?', 'Pick your dates and a room, then tap the WhatsApp button. We confirm the room is free and send you a payment link. The room is yours once you pay.'],
         ['Does picking dates hold the room for me?', 'No. A room is held only when it is paid for. If two people want the same dates, the first to pay gets it.'],
         ['Can I stay for a few weeks or a month?', 'Yes. Message us on WhatsApp and we will give you the price for a long stay.'],
@@ -206,7 +208,7 @@ export default async function StayPage({ mode, site = false }: { mode: 'whatsapp
                 {/* hero: the site's photo hero, on one of our own rooms */}
                 <section className={`relative flex flex-col items-center justify-center text-center ${site ? 'pt-[60px]' : ''}`} style={{ minHeight: 'clamp(440px, 62vh, 640px)' }}>
                     <div className="absolute inset-0 overflow-hidden">
-                        <Image src="/lp/studio-0631.jpg" alt="One of our studios in Garki" fill priority quality={80} sizes="100vw" className="object-cover object-center" />
+                        <Image src="/lp/wuse-room.jpeg" alt="One of our rooms in Wuse 2" fill priority quality={80} sizes="100vw" className="object-cover object-center" />
                         <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-black/40 to-black/20" />
                     </div>
                     <div className="relative z-10 mx-auto flex w-full max-w-3xl flex-col items-center px-4 py-12 sm:px-6 sm:py-16">

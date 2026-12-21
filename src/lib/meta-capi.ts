@@ -5,12 +5,31 @@ import { createHash } from 'node:crypto';
 // Meta still counts them when the browser blocks the pixel. Each pair shares one event_id, so Meta
 // counts it once.
 //
-// Off until META_CAPI_TOKEN is set (Vercel env + .env.local). META_TEST_EVENT_CODE, when set, sends to
-// Events Manager's "Test events" tab instead of the live data. Never throws: tracking must never
-// break a booking.
+// The token: META_CAPI_TOKEN in the environment, or, on the live site, the 'meta_capi_token' row of
+// site_settings (20 Dec 2026: there is no Vercel access to set the env var, and only the server can read
+// that row, because the public read rule names the three public keys). Off while neither is set, and
+// always off in local dev, so testing on a laptop never reaches Meta. META_TEST_EVENT_CODE, when set,
+// sends to Events Manager's "Test events" tab. Never throws: tracking must never break a booking.
 
 const PIXEL_ID = process.env.META_PIXEL_ID || '1306721788058369';   // the pixel in app/Trackers.tsx
 const GRAPH = 'https://graph.facebook.com/v21.0';
+
+let saved: { token: string | null; at: number } | null = null;
+async function capiToken(): Promise<string | null> {
+    if (process.env.META_CAPI_TOKEN) return process.env.META_CAPI_TOKEN;
+    if (process.env.NODE_ENV !== 'production') return null;
+    if (saved && Date.now() - saved.at < 5 * 60_000) return saved.token;
+    let token: string | null = null;
+    try {
+        const { createAdminClient } = await import('@/lib/supabase/admin');
+        const { data } = await createAdminClient().from('site_settings').select('value').eq('key', 'meta_capi_token').maybeSingle();
+        token = typeof data?.value === 'string' && data.value.trim() ? data.value.trim() : null;
+    } catch { /* stays off */ }
+    saved = { token, at: Date.now() };
+    return token;
+}
+// is the server copy switched on? (true/false only, for a check that sends nothing)
+export async function capiReady() { return process.env.NODE_ENV !== 'development' && !!(await capiToken()); }
 
 const sha = (v: string) => createHash('sha256').update(v).digest('hex');
 
@@ -54,7 +73,8 @@ export type MetaEvent = {
 };
 
 export async function sendMetaEvent(e: MetaEvent): Promise<{ sent: boolean; reason?: string }> {
-    const token = process.env.META_CAPI_TOKEN;
+    if (process.env.NODE_ENV === 'development') return { sent: false, reason: 'local dev' };
+    const token = await capiToken();
     if (!token) return { sent: false, reason: 'META_CAPI_TOKEN not set' };
     const b = e.browser || {};
     const em = hashEmail(e.email), ph = hashPhone(e.phone);

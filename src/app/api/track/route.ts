@@ -1,11 +1,16 @@
 import { NextResponse } from 'next/server';
-import { browserOf, sendMetaEvent } from '@/lib/meta-capi';
+import { browserOf, capiReady, sendMetaEvent } from '@/lib/meta-capi';
 
 // The server copy of a Lead (a WhatsApp tap on the /stay ad pages), for the Meta Conversions API.
 // Takes no personal data: only the room, the nights and Meta's own browser cookies. Only Lead is
 // accepted here; Purchase is sent by the server itself when Paystack confirms the money.
 
 const recent = new Map<string, { n: number; until: number }>();
+
+// on or off, nothing else: lets us check the live site without sending Meta a made-up lead
+export async function GET() {
+    return NextResponse.json({ capi: await capiReady() }, { headers: { 'Cache-Control': 'no-store' } });
+}
 
 export async function POST(req: Request) {
     const ip = (req.headers.get('x-forwarded-for') || 'local').split(',')[0].trim();
