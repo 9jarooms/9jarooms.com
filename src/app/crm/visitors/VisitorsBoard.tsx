@@ -10,7 +10,7 @@ import { PAGES, SECTIONS, type Summary, type VisitEvent } from '@/lib/visits';
 type Data = Summary & { range: string; at: string };
 const RANGES: [string, string][] = [['today', 'Today'], ['yesterday', 'Yesterday'], ['7d', 'Last 7 days'], ['30d', 'Last 30 days']];
 const SEC = Object.fromEntries(SECTIONS) as Record<string, string>;
-const PLACE: Record<string, string> = { ...SEC, header: 'Top bar', footer: 'Bottom of the page', sticky: 'Button fixed to the bottom', photos: 'Photo viewer' };
+const PLACE: Record<string, string> = { ...SEC, header: 'Top bar', footer: 'Bottom of the page', sticky: 'Button fixed to the bottom', photos: 'Photo viewer', dates: 'Dates pop-up' };
 const card = 'bg-white rounded-2xl border border-stone-200/80 shadow-[0_1px_3px_rgba(0,0,0,0.05)]';
 const GREEN = '#1f8a43';
 const pct = (a: number, b: number) => (b ? Math.round((a / b) * 100) : 0);

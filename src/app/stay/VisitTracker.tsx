@@ -60,7 +60,7 @@ export default function VisitTracker({ page }: { page: string }) {
             if (k === 'wa' || k === 'call') send(true);      // they are leaving for WhatsApp or the dialler
         };
         const where = (el: Element) => ({
-            s: el.closest('[role="dialog"]') ? 'photos' : el.closest('[data-sec]')?.getAttribute('data-sec') || (el.closest('header') ? 'header' : el.closest('footer') ? 'footer' : undefined),
+            s: el.closest('[data-sec]')?.getAttribute('data-sec') || (el.closest('header') ? 'header' : el.closest('footer') ? 'footer' : undefined),
             r: el.closest('[data-room-name]')?.getAttribute('data-room-name') || undefined,
         });
 
@@ -91,7 +91,7 @@ export default function VisitTracker({ page }: { page: string }) {
             secs += 1;
             const mid = window.innerHeight / 2;
             let cur = '';
-            document.querySelectorAll('[data-sec]').forEach(n => { const r = n.getBoundingClientRect(); if (r.top <= mid && r.bottom > mid) cur = n.getAttribute('data-sec') || cur; });
+            document.querySelectorAll('[data-sec]:not([role="dialog"])').forEach(n => { const r = n.getBoundingClientRect(); if (r.top <= mid && r.bottom > mid) cur = n.getAttribute('data-sec') || cur; });
             if (cur) { dw[cur] = (dw[cur] || 0) + 1; if (dw[cur] === 2) push('see', cur); }
             const depth = Math.min(100, Math.round(((window.scrollY + window.innerHeight) / Math.max(document.documentElement.scrollHeight, 1)) * 100));
             if (depth > sc) { for (const m of [25, 50, 75, 100]) if (sc < m && depth >= m) push('scroll', String(m)); sc = depth; dirty = true; }

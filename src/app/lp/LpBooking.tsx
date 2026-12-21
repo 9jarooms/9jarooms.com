@@ -70,7 +70,7 @@ function Photos({ title, photos, start, onClose, d = D }: { title: string; photo
     }, [n, onClose]);
     const ARROW = 'absolute top-1/2 z-10 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-full bg-white/15 text-[1.6rem] leading-none text-white backdrop-blur hover:bg-white/30';
     return (
-        <div role="dialog" aria-modal="true" aria-label={`Photos of the ${title}`} className="fixed inset-0 z-[70] flex flex-col bg-black/95" onClick={onClose}>
+        <div role="dialog" aria-modal="true" aria-label={`Photos of the ${title}`} data-sec="photos" className="fixed inset-0 z-[70] flex flex-col bg-black/95" onClick={onClose}>
             <div className="flex items-center justify-between gap-3 px-4 py-3 text-white" onClick={e => e.stopPropagation()}>
                 <p className={`${d} min-w-0 truncate text-[1.05rem]`}>{title}</p>
                 <div className="flex shrink-0 items-center gap-4">
@@ -112,6 +112,54 @@ export function thumb(src: string, width = 420) {
     return src.includes('/storage/v1/object/public/') ? `${src.replace('/storage/v1/object/public/', '/storage/v1/render/image/public/')}?width=${width}&quality=70` : src;
 }
 
+// The WhatsApp pages (owner, 21 Dec 2026): tapping "Book on WhatsApp" on a room asks for the dates right
+// there, then one more tap opens WhatsApp with the room and the dates already typed in.
+function DatesSheet({ room, accent, d, btn, checkIn, checkOut, nights, summary, href, hrefNoDates, onDates, onSend, onChat, onClose }: {
+    room: LpRoom; accent: string; d: string; btn: string; checkIn: Date | null; checkOut: Date | null; nights: number; summary: string;
+    href: string; hrefNoDates: string; onDates: (a: Date, b: Date) => void; onSend: () => void; onChat: () => void; onClose: () => void;
+}) {
+    useEffect(() => {
+        const key = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
+        window.addEventListener('keydown', key);
+        const was = document.body.style.overflow;
+        document.body.style.overflow = 'hidden';
+        return () => { window.removeEventListener('keydown', key); document.body.style.overflow = was; };
+    }, [onClose]);
+    return (
+        <div role="dialog" aria-modal="true" aria-label={`Dates for the ${room.title}`} data-sec="dates" data-room-name={room.title}
+            className="fixed inset-0 z-[65] flex items-end justify-center bg-black/55 sm:items-center sm:p-4" onClick={onClose}>
+            <div className="flex max-h-[94dvh] w-full flex-col overflow-hidden rounded-t-3xl bg-white shadow-2xl sm:max-w-[440px] sm:rounded-3xl" onClick={e => e.stopPropagation()}>
+                <div className="min-h-0 flex-1 overflow-y-auto px-5 pt-4">
+                    <div className="flex items-start justify-between gap-3">
+                        <div className="min-w-0">
+                            <p className="text-[0.75rem] font-bold uppercase tracking-widest" style={{ color: accent }}>Book on WhatsApp</p>
+                            <h3 className={`${d} mt-1 text-[1.4rem] leading-tight text-[#111]`}>What dates are you staying?</h3>
+                            <p className="mt-1 text-[0.92rem] leading-snug text-[#555]">{room.title}, {naira(room.price)} a night</p>
+                        </div>
+                        <button type="button" onClick={onClose} aria-label="Close dates" className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#f1f1f1] text-[1.3rem] leading-none text-[#333] hover:bg-[#e6e6e6]">×</button>
+                    </div>
+                    <p className="mt-3 text-[0.95rem] text-[#444]">Tap the day you arrive, then the day you leave.</p>
+                    <div className="mt-3 pb-4">
+                        <BookingCalendar bare maxDaysAhead={CALENDAR_DAYS} selectedCheckIn={checkIn} selectedCheckOut={checkOut} availability={[]} onDateSelect={onDates} />
+                    </div>
+                </div>
+                <div className="border-t border-[#eee] bg-white px-5 pb-[max(1rem,env(safe-area-inset-bottom))] pt-3">
+                    <p className="mb-2.5 text-center text-[0.98rem] text-[#111]" aria-live="polite">
+                        {nights > 0 ? <><b>{summary}</b> · <b>{naira(nights * room.price)}</b></> : <span className="text-[#666]">{checkIn ? 'Now tap the day you leave.' : 'Pick your two dates, then send.'}</span>}
+                    </p>
+                    {nights > 0 ? (
+                        <a href={href} target="_blank" rel="noopener noreferrer" onClick={onSend} className={`${btn} py-4 text-[1.1rem] tracking-wide`} style={{ background: accent }}>Send on WhatsApp</a>
+                    ) : (
+                        <button type="button" disabled className={`${btn} py-4 text-[1.1rem] tracking-wide`} style={{ background: accent }}>Send on WhatsApp</button>
+                    )}
+                    <p className="mt-2 text-center text-[0.84rem] leading-snug text-[#777]">Your room and dates are typed in for you. Just press send.</p>
+                    <a href={hrefNoDates} target="_blank" rel="noopener noreferrer" onClick={onChat} className="mt-2 block text-center text-[0.88rem] text-[#555] underline">Not sure of your dates yet? Chat with us</a>
+                </div>
+            </div>
+        </div>
+    );
+}
+
 export default function LpBooking({ rooms, whatsapp, accent, accentDark, today, online, mode = 'book', page = 'lp', refCode, look = 'lp' }: { rooms: LpRoom[]; whatsapp: string; accent: string; accentDark: string; today: string; online: boolean; mode?: 'book' | 'whatsapp'; page?: string; refCode?: string; look?: 'lp' | 'site' }) {
     // look 'site' (/stay, owner 20 Dec 2026): the main website's style (its font, no capitals, flat buttons,
     // light grey borders) instead of the sales-page template's
@@ -132,6 +180,7 @@ export default function LpBooking({ rooms, whatsapp, accent, accentDark, today, 
     const [newTotal, setNewTotal] = useState<{ key: string; total: number } | null>(null);
     const [nudge, setNudge] = useState(false);
     const [viewing, setViewing] = useState<{ slug: string; at: number } | null>(null);
+    const [asking, setAsking] = useState('');                  // the room whose dates pop-up is open
     const datesRef = useRef<HTMLDivElement>(null);
     const listRef = useRef<HTMLDivElement>(null);
 
@@ -170,6 +219,8 @@ export default function LpBooking({ rooms, whatsapp, accent, accentDark, today, 
     useEffect(() => { fetch('/api/search?warm=1').catch(() => { }); }, []);
     // every room is asked for on WhatsApp (the /stay WhatsApp page): nothing to check with the server
     const allAsk = rooms.every(r => r.ask);
+    // the WhatsApp pages: no calendar step first. A tap on a room asks for the dates in a pop-up.
+    const simple = mode === 'whatsapp' && allAsk;
 
     // dates picked: the server's answer (one room free for every night, and the exact price)
     useEffect(() => {
@@ -228,8 +279,8 @@ export default function LpBooking({ rooms, whatsapp, accent, accentDark, today, 
     const setDates = (a: Date, b: Date) => { setCheckIn(a); setCheckOut(b); setSlug(''); setError(''); setNewTotal(null); };
     // phones: the rooms are below the calendar, so bring them into view once the dates are in
     useEffect(() => {
-        if (stayKey && typeof window !== 'undefined' && window.innerWidth < 1024) listRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    }, [stayKey]);
+        if (stayKey && !simple && typeof window !== 'undefined' && window.innerWidth < 1024) listRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, [stayKey, simple]);
     const askDates = () => {
         datesRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
         setNudge(true); setTimeout(() => setNudge(false), 1600);
@@ -265,13 +316,20 @@ export default function LpBooking({ rooms, whatsapp, accent, accentDark, today, 
 
     const BTN = `${d} flex w-full items-center justify-center ${site ? 'rounded-xl' : 'rounded-lg'} px-4 text-white transition disabled:opacity-45`;
     const seen = viewing ? rooms.find(r => r.slug === viewing.slug) : null;
+    const asked = asking ? rooms.find(r => r.slug === asking) : null;
+    const closeAsk = () => setAsking('');
 
     return (
-        <div className="mt-9 grid gap-8 lg:grid-cols-[400px_1fr] lg:items-start lg:gap-10">
+        <div className={simple ? 'mt-7 max-w-[760px]' : 'mt-9 grid gap-8 lg:grid-cols-[400px_1fr] lg:items-start lg:gap-10'}>
+            {asked && (
+                <DatesSheet room={asked} accent={accent} d={d} btn={BTN} checkIn={checkIn} checkOut={checkOut} nights={nights} summary={`${stayText} · ${nightsText}`}
+                    href={waFor(asked)} hrefNoDates={waLink(whatsapp, `Hi 9jaRooms, I am looking for the ${asked.title} (${naira(asked.price)} a night). Which dates are free?${ref}`)}
+                    onDates={setDates} onSend={() => { lead(asked); setTimeout(closeAsk, 400); }} onChat={() => { trackLead({ content_name: asked.title, page }); setTimeout(closeAsk, 400); }} onClose={closeAsk} />
+            )}
             {seen && viewing && <Photos title={seen.title} photos={seen.photos} start={viewing.at} onClose={() => setViewing(null)} d={d} />}
 
-            {/* 1. the dates */}
-            <div ref={datesRef} className="rounded-2xl border bg-white p-5 shadow-[0_10px_30px_rgba(0,0,0,0.06)] transition lg:sticky lg:top-6"
+            {/* 1. the dates (not on the WhatsApp pages: there the dates are asked for when a room is tapped) */}
+            {!simple && <div ref={datesRef} className="rounded-2xl border bg-white p-5 shadow-[0_10px_30px_rgba(0,0,0,0.06)] transition lg:sticky lg:top-6"
                 style={{ borderColor: nudge ? accent : '#ddd', boxShadow: nudge ? `0 0 0 3px ${accent}33` : undefined }}>
                 <Step n={1} accent={accent} d={d}>When are you staying?</Step>
                 <p className="mt-1.5 text-[0.92rem] text-[#666]">Tap the day you arrive, then the day you leave.</p>
@@ -282,13 +340,14 @@ export default function LpBooking({ rooms, whatsapp, accent, accentDark, today, 
                 <p className="mt-4 border-t border-[#eee] pt-4 text-center text-[0.95rem] text-[#555]">
                     Have a question first? <a href={waAsk} target="_blank" rel="noopener noreferrer" onClick={() => trackLead({ content_name: 'Question', page })} className="font-bold underline" style={{ color: accent }}>Chat with us on WhatsApp</a>
                 </p>
-            </div>
+            </div>}
 
             {/* 2. the rooms free for those dates, 3. pay */}
             <div ref={listRef} className="scroll-mt-4" data-state={!stayKey ? 'idle' : confirming ? 'instant' : 'confirmed'}>
-                <Step n={2} accent={accent} d={d}>{stayKey ? `Rooms for ${stayText}` : 'Choose your room'}</Step>
+                {!simple && <Step n={2} accent={accent} d={d}>{stayKey ? `Rooms for ${stayText}` : 'Choose your room'}</Step>}
                 <p className="mt-1.5 text-[0.95rem] text-[#555]">
-                    {online_.length === 0 ? (stayKey ? `Tap a room. Your dates (${nightsText}) go with it, and we tell you on WhatsApp what is available.` : 'Pick your dates above, then tap a room. Your room and dates go to us on WhatsApp, already typed in.')
+                    {simple ? (stayKey ? `Your dates: ${stayText}, ${nightsText}. Tap a room to send them, or to change them.` : '')
+                        : online_.length === 0 ? (stayKey ? `Tap a room. Your dates (${nightsText}) go with it, and we tell you on WhatsApp what is available.` : 'Pick your dates above, then tap a room. Your room and dates go to us on WhatsApp, already typed in.')
                         : !stayKey ? 'Pick your dates first. We check every room and show you the ones that are free.'
                         : found?.error ? ''
                             : freeCount > 0 ? `${freeCount} of our ${online_.length} room types ${freeCount === 1 ? 'is' : 'are'} free for your ${nightsText}.${online_.length < rooms.length ? ' We check the others for you on WhatsApp.' : ''}`
@@ -342,8 +401,13 @@ export default function LpBooking({ rooms, whatsapp, accent, accentDark, today, 
                                         {((ok && mode === 'whatsapp') || r.ask) && (
                                             <>
                                                 {r.ask && mode === 'book' && !!shownResults && <p className="mt-2 text-[0.92rem] text-[#555]">We check these dates for you on WhatsApp.</p>}
-                                                <a href={waFor(r)} target="_blank" rel="noopener noreferrer" onClick={() => lead(r)} className={`${BTN} mt-3 py-3 text-[1rem] tracking-wide sm:max-w-[300px]`}
-                                                    style={{ background: accent, boxShadow: lift(4) }}>{r.ask && mode === 'book' ? 'Ask for these dates' : 'Book on WhatsApp'}</a>
+                                                {simple ? (
+                                                    <button type="button" onClick={() => setAsking(r.slug)} className={`${BTN} mt-3 py-3 text-[1rem] tracking-wide sm:max-w-[300px]`}
+                                                        style={{ background: accent, boxShadow: lift(4) }}>Book on WhatsApp</button>
+                                                ) : (
+                                                    <a href={waFor(r)} target="_blank" rel="noopener noreferrer" onClick={() => lead(r)} className={`${BTN} mt-3 py-3 text-[1rem] tracking-wide sm:max-w-[300px]`}
+                                                        style={{ background: accent, boxShadow: lift(4) }}>{r.ask && mode === 'book' ? 'Ask for these dates' : 'Book on WhatsApp'}</a>
+                                                )}
                                             </>
                                         )}
                                         {gone && (
@@ -410,6 +474,9 @@ export default function LpBooking({ rooms, whatsapp, accent, accentDark, today, 
                     })}
                 </div>
 
+                {simple && (
+                    <p className="mt-5 text-[0.95rem] text-[#555]">Have a question first? <a href={waAsk} target="_blank" rel="noopener noreferrer" onClick={() => trackLead({ content_name: 'Question', page })} className="font-bold underline" style={{ color: accent }}>Chat with us on WhatsApp</a></p>
+                )}
                 {shownResults && freeCount === 0 && !allAsk && (
                     <p className="mt-4 text-[0.98rem] text-[#555]">Need those exact dates? <a href={waAsk} target="_blank" rel="noopener noreferrer" onClick={() => trackLead({ content_name: 'Question', page })} className="font-bold underline" style={{ color: accent }}>Ask us on WhatsApp</a>. We may be able to split your stay between two rooms.</p>
                 )}

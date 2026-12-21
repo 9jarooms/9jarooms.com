@@ -16,7 +16,7 @@ import VisitTracker from './VisitTracker';
 
 // THE /stay SPLIT TEST (owner, 20 Dec 2026): one ad page for ALL our rooms, in two versions that are the
 // same page except for the last step:
-//   /stay       (mode 'whatsapp') the guest picks dates and a room, and one tap sends "I am looking for
+//   /stay       (mode 'whatsapp') the guest taps a room, a pop-up asks for the dates, and one more tap sends "I am looking for
 //               [room] from [dates], [N nights]" to the team on WhatsApp. Meta event: Lead.
 //   /lp         (mode 'book', only the website rooms) the pay-online page ads will use; Ref LP-B.
 //   /stay/book  (mode 'book') the guest picks dates and a room and pays here through Paystack.
@@ -149,7 +149,7 @@ export default async function StayPage({ mode, site = false, only, tag }: { mode
     const refCode = tag?.ref || (site ? 'WEB-W' : mode === 'book' ? 'STAY-B' : 'STAY-W');
     const wa = waLink(whatsapp, `Hi 9jaRooms, I have a question about your rooms in Abuja. (Ref: ${refCode})`);
     const cta = book ? 'Check my dates and book' : 'See the rooms';
-    const ctaSub = book ? 'See every room that is free and pay here in two minutes.' : 'Pick your dates and a room. It goes to us on WhatsApp in one tap.';
+    const ctaSub = book ? 'See every room that is free and pay here in two minutes.' : 'Choose a room and tell us your dates. It goes to us on WhatsApp, already typed in.';
 
     const COMPARE: [string, string][] = [
         ['₦50,000 or more a night', `From ${FROM} a night`],
@@ -164,8 +164,8 @@ export default async function StayPage({ mode, site = false, only, tag }: { mode
         ['Pay online', 'Card or bank transfer, through Paystack. The room is yours the moment you pay.'],
         ['You arrive', 'You get the address and your caretaker’s number straight away. Check-in is from 2:00 PM.'],
     ] : [
-        ['Pick your dates and a room', 'Right here on this page. You see every room, with real photos and the price.'],
-        ['Tap WhatsApp', 'Your room and dates are already typed in. We confirm it is free and send your payment link.'],
+        ['Choose a room', 'Right here on this page. You see every room, with real photos and the price.'],
+        ['Tap WhatsApp and pick your dates', 'Your room and dates are typed in for you. Press send. We confirm it is free and send your payment link.'],
         ['You arrive', 'You get the address and your caretaker’s number once you pay. Check-in is from 2:00 PM.'],
     ];
 
@@ -180,7 +180,7 @@ export default async function StayPage({ mode, site = false, only, tag }: { mode
         ['Can I have a party or bring a crowd?', 'No. No parties or loud music, quiet hours are after 10 PM, and only the guests on the booking stay overnight.'],
         book
             ? ['How do I pay?', 'Pick your dates on this page, choose a room that is free, enter your name and WhatsApp number, and pay by card or bank transfer through Paystack. Paystack’s fee is shown before you pay.' + (only === 'web' ? '' : ' Some rooms are booked on WhatsApp instead: those say so.')]
-            : ['How do I pay?', 'Pick your dates and a room, then tap the WhatsApp button. We confirm the room is free and send you a payment link. The room is yours once you pay.'],
+            : ['How do I pay?', 'Tap “Book on WhatsApp” on the room you like and pick your dates. Your message is typed in for you, so you just press send. We confirm the room is free and send you a payment link. The room is yours once you pay.'],
         ['Does picking dates hold the room for me?', 'No. A room is held only when it is paid for. If two people want the same dates, the first to pay gets it.'],
         ['Can I stay for a few weeks or a month?', 'Yes. Message us on WhatsApp and we will give you the price for a long stay.'],
         ['I would rather talk to someone first.', 'No problem. Tap any WhatsApp link on this page and ask us anything.'],
@@ -258,10 +258,10 @@ export default async function StayPage({ mode, site = false, only, tag }: { mode
                 {/* the rooms: dates first, then every room with its photos */}
                 <section id="rooms" data-sec="rooms" className={`${WRAP} scroll-mt-16 pt-10 md:pt-16`}>
                     <p className={KICKER}>All our rooms</p>
-                    <h2 className={H2}>{book ? 'Pick your dates. See what is free.' : 'Pick your dates and a room.'}</h2>
+                    <h2 className={H2}>{book ? 'Pick your dates. See what is free.' : 'Choose your room.'}</h2>
                     <p className="mt-2 max-w-2xl text-[15px] text-gray-500">
                         {book ? 'We show you every room that is free for your dates, with the price. Pay here in two minutes.'
-                            : 'Tap a room and your room and dates go to us on WhatsApp, already typed in. We reply with your payment link.'}
+                            : 'Tap “Book on WhatsApp” on a room and tell us your dates. Your message is typed in for you. We reply with your payment link.'}
                     </p>
                     {rooms.length > 0 ? (
                         <LpBooking rooms={rooms} whatsapp={whatsapp} accent={G} accentDark={G_DARK} today={today} online={online} mode={book ? 'book' : 'whatsapp'} page={page} refCode={refCode} look="site" />
@@ -382,7 +382,7 @@ export default async function StayPage({ mode, site = false, only, tag }: { mode
                         </div>
                         <div className="rounded-2xl border-2 bg-white p-6" style={{ borderColor: G }}>
                             <p className="text-[11px] font-bold uppercase tracking-widest" style={{ color: G }}>Option 2</p>
-                            <p className="mt-2 text-[15px] leading-relaxed text-gray-800">Pick your dates now. A clean, private room from {FROM} a night, no caution fee, a caretaker to call, and the move-or-refund promise.</p>
+                            <p className="mt-2 text-[15px] leading-relaxed text-gray-800">{book ? 'Pick your dates now.' : 'Choose your room now.'} A clean, private room from {FROM} a night, no caution fee, a caretaker to call, and the move-or-refund promise.</p>
                         </div>
                     </div>
                     <Cta label={cta} sub={ctaSub} />

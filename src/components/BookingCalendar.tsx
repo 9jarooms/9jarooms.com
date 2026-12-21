@@ -30,6 +30,8 @@ interface CalendarProps {
     // pooled room types / room groups: the booked nights of EACH room (no ids). A night is grey when every
     // room is booked, light grey when only some are; a stay may only run as long as ONE room stays free.
     rooms?: string[][];
+    // just the month and its days: the page around it says what was picked
+    bare?: boolean;
 }
 
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -42,6 +44,7 @@ export default function BookingCalendar({
     minimumStay = 1,
     maxDaysAhead,
     rooms,
+    bare = false,
 }: CalendarProps) {
     const [currentMonth, setCurrentMonth] = useState(new Date());
     const [checkIn, setCheckIn] = useState<Date | null>(externalCheckIn || null);
@@ -342,7 +345,7 @@ export default function BookingCalendar({
             </div>
 
             {/* Legend */}
-            <div className="flex items-center gap-4 mt-4 text-xs text-gray-500">
+            {!bare && <div className="flex items-center gap-4 mt-4 text-xs text-gray-500">
                 <div className="flex items-center gap-1.5">
                     <div className="w-3 h-3 rounded bg-green-400" />
                     Selected
@@ -361,10 +364,10 @@ export default function BookingCalendar({
                     <div className="w-3 h-3 rounded bg-gray-300" />
                     {roomSets ? 'All booked' : 'Unavailable'}
                 </div>
-            </div>
+            </div>}
 
             {/* Selection info */}
-            {checkIn && (
+            {checkIn && !bare && (
                 <div className="mt-4 p-3 bg-green-50 rounded-xl text-sm">
                     <div className="flex items-center justify-between">
                         <span className="text-gray-600">Check-in:</span>
