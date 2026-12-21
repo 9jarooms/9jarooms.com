@@ -268,7 +268,7 @@ export default function BookingCalendar({
         <div className="select-none">
             {/* Month navigation */}
             <div className="flex items-center justify-between mb-4">
-                <button
+                <button aria-label="Previous month"
                     onClick={() => setCurrentMonth(subMonths(currentMonth, 1))}
                     className="p-2 rounded-lg hover:bg-gray-100 transition-colors"
                 >
@@ -277,7 +277,7 @@ export default function BookingCalendar({
                 <h3 className="font-semibold text-gray-900">
                     {format(currentMonth, 'MMMM yyyy')}
                 </h3>
-                <button
+                <button aria-label="Next month"
                     onClick={() => setCurrentMonth(addMonths(currentMonth, 1))}
                     className="p-2 rounded-lg hover:bg-gray-100 transition-colors"
                 >

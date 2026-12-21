@@ -7,6 +7,7 @@ import BookingCalendar from '@/components/BookingCalendar';
 import { CALENDAR_DAYS, phoneDigits, emailSuggestion } from '@/lib/booking/limits';
 import { paystackFee, withFee } from '@/lib/booking/paystack-fee';
 import { trackLead } from '@/lib/meta-pixel';
+import { visitEvent } from '@/lib/visit-track';
 
 // Booking on the sales page itself (owner, 18 Dec 2026): DATES FIRST. The guest picks the dates,
 // the page shows every website room that is free for all of those nights (each kind of room is
@@ -217,6 +218,11 @@ export default function LpBooking({ rooms, whatsapp, accent, accentDark, today, 
     const waFor = (r: LpRoom) => waLink(whatsapp, stayText
         ? `Hi 9jaRooms, I am looking for the ${r.title} (${naira(r.price)} a night) from ${stayText}, ${nightsText}. Is it free?${ref}`
         : `Hi 9jaRooms, I am looking for the ${r.title} (${naira(r.price)} a night). Which dates are free?${ref}`);
+    // for the owner's Visitors screen: the dates a visitor chose, and what came back for them
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    useEffect(() => { if (stayKey) visitEvent('dates', `${stayText}, ${nightsText}`, { s: 'rooms' }); }, [stayKey]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    useEffect(() => { if (stayKey && confirmed) visitEvent('results', `${freeCount} of ${online_.length} room types free`, { s: 'rooms' }); }, [stayKey, !!confirmed]);
     const lead = (r: LpRoom) => trackLead({ content_name: r.title, page, nights: nights || undefined, value: nights ? nights * r.price : undefined });
 
     const setDates = (a: Date, b: Date) => { setCheckIn(a); setCheckOut(b); setSlug(''); setError(''); setNewTotal(null); };
@@ -305,7 +311,7 @@ export default function LpBooking({ rooms, whatsapp, accent, accentDark, today, 
                         const next = gone && checkIn ? nearest(r, checkIn, nights) : null;
                         const at = Math.max(0, r.photos.indexOf(r.image));
                         return (
-                            <div key={r.slug} data-room={r.slug} data-free={shownResults ? String(ok) : ''} className={`overflow-hidden ${site ? 'rounded-2xl' : 'rounded-xl'} border-2 bg-white transition`}
+                            <div key={r.slug} data-room={r.slug} data-room-name={r.title} data-free={shownResults ? String(ok) : ''} className={`overflow-hidden ${site ? 'rounded-2xl' : 'rounded-xl'} border-2 bg-white transition`}
                                 style={{ borderColor: on ? accent : line, boxShadow: on ? (site ? `0 0 0 3px ${accent}22` : lift(4)) : 'none' }}>
                                 <div className="flex">
                                     <button type="button" onClick={() => setViewing({ slug: r.slug, at })} aria-label={`See photos of the ${r.title}`}

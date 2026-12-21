@@ -81,6 +81,9 @@ export default function LiveAlerts({ href }: { href: string }) {
     const seen = useRef<Set<string> | null>(null);   // null until the first load (nothing old pops up)
     const [askAlerts, setAskAlerts] = useState(false);
 
+    // this phone or laptop belongs to the team: the Visitors screen leaves its own page views out (lib/visits.ts)
+    useEffect(() => { try { window.localStorage.setItem('9jr_staff', '1'); } catch { /* private mode */ } }, []);
+
     useEffect(() => {
         const t = setTimeout(() => {
             try { setAskAlerts('Notification' in window && Notification.permission === 'default' && localStorage.getItem('alerts-asked') !== '1'); } catch { /* ignore */ }

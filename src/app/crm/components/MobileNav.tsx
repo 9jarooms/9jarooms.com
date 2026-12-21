@@ -8,7 +8,7 @@ import SidebarNav from './SidebarNav';
 
 // Mobile-only top bar + slide-in drawer. The desktop sidebar is hidden below
 // md; this gives phone users a compact header and a full-height nav drawer.
-export default function MobileNav({ role, email }: { role: string; email: string }) {
+export default function MobileNav({ role, email, visitors = false }: { role: string; email: string; visitors?: boolean }) {
     const [open, setOpen] = useState(false);
     const pathname = usePathname();
 
@@ -57,7 +57,7 @@ export default function MobileNav({ role, email }: { role: string; email: string
                                 <X size={22} />
                             </button>
                         </div>
-                        <SidebarNav onNavigate={() => setOpen(false)} />
+                        <SidebarNav onNavigate={() => setOpen(false)} visitors={visitors} />
                         <div className="px-5 py-4 border-t border-white/[0.08]">
                             <p className="text-[11px] text-white/45 truncate">{email}</p>
                         </div>

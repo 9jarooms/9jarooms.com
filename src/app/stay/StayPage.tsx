@@ -12,6 +12,7 @@ import Header from '@/components/Header';
 import Footer from '@/components/Footer';
 import LpVideo from '../lp/LpVideo';
 import LpBooking, { type LpRoom } from '../lp/LpBooking';
+import VisitTracker from './VisitTracker';
 
 // THE /stay SPLIT TEST (owner, 20 Dec 2026): one ad page for ALL our rooms, in two versions that are the
 // same page except for the last step:
@@ -206,7 +207,7 @@ export default async function StayPage({ mode, site = false, only, tag }: { mode
 
             <main>
                 {/* hero: the site's photo hero, on one of our own rooms */}
-                <section className={`relative flex flex-col items-center justify-center text-center ${site ? 'pt-[60px]' : ''}`} style={{ minHeight: 'clamp(440px, 62vh, 640px)' }}>
+                <section data-sec="hero" className={`relative flex flex-col items-center justify-center text-center ${site ? 'pt-[60px]' : ''}`} style={{ minHeight: 'clamp(440px, 62vh, 640px)' }}>
                     <div className="absolute inset-0 overflow-hidden">
                         <Image src="/lp/wuse-room.jpeg" alt="One of our rooms in Wuse 2" fill priority quality={80} sizes="100vw" className="object-cover object-center" />
                         <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-black/40 to-black/20" />
@@ -240,7 +241,7 @@ export default async function StayPage({ mode, site = false, only, tag }: { mode
                 </div>
 
                 {/* the video */}
-                <section className={`${WRAP} pt-10 md:pt-14`}>
+                <section data-sec="video" className={`${WRAP} pt-10 md:pt-14`}>
                     <div className="grid items-center gap-6 rounded-2xl border border-gray-100 bg-white p-4 sm:p-6 md:grid-cols-[1fr_340px] md:gap-10 md:p-10">
                         <div className="order-2 md:order-1">
                             <p className={KICKER}>Watch this first</p>
@@ -255,7 +256,7 @@ export default async function StayPage({ mode, site = false, only, tag }: { mode
                 </section>
 
                 {/* the rooms: dates first, then every room with its photos */}
-                <section id="rooms" className={`${WRAP} scroll-mt-16 pt-10 md:pt-16`}>
+                <section id="rooms" data-sec="rooms" className={`${WRAP} scroll-mt-16 pt-10 md:pt-16`}>
                     <p className={KICKER}>All our rooms</p>
                     <h2 className={H2}>{book ? 'Pick your dates. See what is free.' : 'Pick your dates and a room.'}</h2>
                     <p className="mt-2 max-w-2xl text-[15px] text-gray-500">
@@ -273,7 +274,7 @@ export default async function StayPage({ mode, site = false, only, tag }: { mode
                 </section>
 
                 {/* the site's stats strip */}
-                <section className={`${WRAP} py-10 md:py-14`}>
+                <section data-sec="stats" className={`${WRAP} py-10 md:py-14`}>
                     <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
                         {[['80+', 'Rooms in Abuja'], ['90%', 'Avg Occupancy'], ['4.8★', 'Guest Rating'], ['2022', 'Serving Abuja Since']].map(([v, l]) => (
                             <div key={l} className="rounded-2xl border border-gray-100 bg-white p-4 sm:p-5">
@@ -285,7 +286,7 @@ export default async function StayPage({ mode, site = false, only, tag }: { mode
                 </section>
 
                 {/* old way vs new way: the site's dark green block */}
-                <section className="relative mx-4 mb-10 overflow-hidden rounded-2xl text-white sm:mx-6 sm:rounded-3xl lg:mx-10" style={{ background: INK }}>
+                <section data-sec="compare" className="relative mx-4 mb-10 overflow-hidden rounded-2xl text-white sm:mx-6 sm:rounded-3xl lg:mx-10" style={{ background: INK }}>
                     <div className="pointer-events-none absolute right-0 top-0 h-80 w-80 -translate-y-1/3 translate-x-1/3 rounded-full bg-green-900/20 blur-[80px]" />
                     <div className="relative mx-auto max-w-4xl px-5 py-10 sm:px-10 md:py-14">
                         <p className="mb-1.5 text-[10px] font-bold uppercase tracking-widest text-[#9BE870]">Why guests switch</p>
@@ -307,7 +308,7 @@ export default async function StayPage({ mode, site = false, only, tag }: { mode
                 </section>
 
                 {/* 3 steps */}
-                <section className={`${WRAP} py-6 md:py-10`}>
+                <section data-sec="steps" className={`${WRAP} py-6 md:py-10`}>
                     <p className={KICKER}>How it works</p>
                     <h2 className={H2}>Three steps. That is all.</h2>
                     <div className="mt-6 grid gap-3 md:grid-cols-3 md:gap-5">
@@ -322,7 +323,7 @@ export default async function StayPage({ mode, site = false, only, tag }: { mode
                 </section>
 
                 {/* the promise + who it is for */}
-                <section className={`${WRAP} grid gap-4 py-6 md:grid-cols-2 md:gap-5 md:py-10`}>
+                <section data-sec="promise" className={`${WRAP} grid gap-4 py-6 md:grid-cols-2 md:gap-5 md:py-10`}>
                     <div className="rounded-2xl border-2 bg-white p-6 sm:p-8" style={{ borderColor: LIME }}>
                         <span className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-bold leading-none" style={{ background: LIME, color: INK }}><ShieldCheck size={13} strokeWidth={2.5} /> Move-or-refund promise</span>
                         <h2 className="mt-4 text-[22px] font-bold tracking-tight text-gray-900 md:text-2xl">Not happy with your room? You are not stuck with it.<a href="#terms" className="align-super text-[14px] no-underline" style={{ color: G }}>*</a></h2>
@@ -347,7 +348,7 @@ export default async function StayPage({ mode, site = false, only, tag }: { mode
                 </section>
 
                 {/* FAQ + terms */}
-                <section className={`${WRAP} py-6 md:py-10`}>
+                <section data-sec="faq" className={`${WRAP} py-6 md:py-10`}>
                     <p className={KICKER}>Questions people ask us</p>
                     <h2 className={H2}>Straight answers, even when the answer is no.</h2>
                     <div className="mt-6 grid gap-2.5 lg:grid-cols-2 lg:items-start lg:gap-3">
@@ -372,7 +373,7 @@ export default async function StayPage({ mode, site = false, only, tag }: { mode
                 </section>
 
                 {/* close */}
-                <section className={`${WRAP} pb-14 pt-6 md:pb-20 md:pt-10`}>
+                <section data-sec="close" className={`${WRAP} pb-14 pt-6 md:pb-20 md:pt-10`}>
                     <h2 className={`${H2} text-center`}>You have two options</h2>
                     <div className="mx-auto mt-6 grid max-w-4xl gap-3 sm:grid-cols-2 sm:gap-5">
                         <div className="rounded-2xl border border-gray-100 bg-white p-6">
@@ -395,8 +396,11 @@ export default async function StayPage({ mode, site = false, only, tag }: { mode
             </footer>
             </>)}
 
+            {/* what this visitor does on the page, for the owner's Visitors screen (lib/visits.ts) */}
+            <VisitTracker page={page} />
+
             {/* sticky button on phones */}
-            <div className="fixed inset-x-0 bottom-0 z-40 border-t border-black/[0.06] bg-white/95 px-3 py-2.5 backdrop-blur-md sm:hidden">
+            <div data-sec="sticky" className="fixed inset-x-0 bottom-0 z-40 border-t border-black/[0.06] bg-white/95 px-3 py-2.5 backdrop-blur-md sm:hidden">
                 <a href="#rooms" className="btn-press block rounded-xl py-3.5 text-center text-[15px] font-bold text-white" style={{ background: G }}>See the rooms · from {FROM}</a>
             </div>
         </div>

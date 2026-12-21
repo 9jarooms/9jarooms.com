@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { Sun, CalendarDays, List, Settings, Layers, ClipboardList, GraduationCap, Wallet, UserCircle, Activity, Globe, Building2 } from 'lucide-react';
+import { Sun, CalendarDays, List, Settings, Layers, ClipboardList, GraduationCap, Wallet, UserCircle, Activity, Globe, Building2, MousePointerClick } from 'lucide-react';
 
 // The everyday console: what is happening, what to do today, where everyone is, the money.
 // Overview, Guests, Properties and Reports still exist (linked from Settings) but are out of the way.
@@ -23,11 +23,15 @@ const SMALL = [
     { href: '/dashboard/account', label: 'My password', icon: UserCircle },
 ];
 
-export default function SidebarNav({ onNavigate }: { onNavigate?: () => void }) {
+// Visitors is the owner's own screen: the layout says whether this sign-in gets the link (lib/visits.ts)
+const VISITORS = { href: '/crm/visitors', label: 'Visitors', icon: MousePointerClick };
+
+export default function SidebarNav({ onNavigate, visitors = false }: { onNavigate?: () => void; visitors?: boolean }) {
     const pathname = usePathname();
+    const nav = visitors ? [NAV[0], VISITORS, ...NAV.slice(1)] : NAV;
     return (
         <nav className="flex-1 py-4 px-3 space-y-0.5">
-            {NAV.map(item => {
+            {nav.map(item => {
                 const active = pathname.startsWith(item.href);
                 return (
                     <Link

@@ -24,7 +24,7 @@ export async function GET(request: NextRequest) {
         supabase.from('bookings').select(BOOKING).gte('checked_in_at', since).limit(400),
         supabase.from('bookings').select(BOOKING).gte('checked_out_at', since).limit(400),
         supabase.from('booking_payments').select(`id, amount, method, reference, paystack_reference, created_at, recorded_by, note, booking:bookings(${BOOKING})`).gte('created_at', since).limit(600),
-        supabase.from('audit_log').select(`id, at, actor, action, detail, booking:bookings(${BOOKING})`).gte('at', since).order('at', { ascending: false }).limit(600),
+        supabase.from('audit_log').select(`id, at, actor, action, detail, booking:bookings(${BOOKING})`).neq('action', 'web_visit').gte('at', since).order('at', { ascending: false }).limit(600),
         supabase.from('bookings').select(BOOKING).eq('status', 'expired').gte('expires_at', since).limit(200),
         staffDirectory(supabase),
     ]);
