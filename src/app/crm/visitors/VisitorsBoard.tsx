@@ -17,6 +17,14 @@ const pct = (a: number, b: number) => (b ? Math.round((a / b) * 100) : 0);
 const clock = (s: number) => (s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${String(s % 60).padStart(2, '0')}s`);
 const stamp = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 const when = (iso: string, withDay: boolean) => new Date(iso).toLocaleString('en-GB', { timeZone: 'Africa/Lagos', hour: 'numeric', minute: '2-digit', hour12: true, ...(withDay ? { weekday: 'short', day: 'numeric', month: 'short' } : {}) });
+const day = (iso: string) => new Date(`${iso}T12:00:00Z`).toLocaleDateString('en-GB', { timeZone: 'UTC', weekday: 'short', day: 'numeric', month: 'short' });
+// "2026-12-26 to 2026-12-29" → "Sat 26 Dec to Tue 29 Dec, 3 nights"
+const stayWords = (l: string) => {
+    const m = /^(\d{4}-\d{2}-\d{2}) to (\d{4}-\d{2}-\d{2})$/.exec(l);
+    if (!m) return l;
+    const n = Math.round((Date.parse(m[2]) - Date.parse(m[1])) / 86_400_000);
+    return `${day(m[1])} to ${day(m[2])}, ${n} night${n === 1 ? '' : 's'}`;
+};
 const times = (e: VisitEvent) => (e.c && e.c > 1 ? ` ×${e.c}` : '');
 
 // one line of a visitor's story, in plain words
@@ -27,7 +35,7 @@ function line(e: VisitEvent): { text: string; strong?: boolean } {
         case 'scroll': return { text: `Scrolled ${e.l}% of the way down` };
         case 'wa': return { text: `Tapped WhatsApp: “${e.l}”${room}${times(e)}${at}`, strong: true };
         case 'call': return { text: `Tapped to call us${times(e)}${at}`, strong: true };
-        case 'dates': return { text: `Picked dates: ${e.l}`, strong: true };
+        case 'dates': return { text: `Picked dates: ${stayWords(e.l || '')}`, strong: true };
         case 'results': return { text: `Was shown: ${e.l}` };
         case 'field': return { text: `Started typing in: ${e.l}`, strong: true };
         case 'faq': return { text: `Opened the question: “${e.l}”${times(e)}` };
@@ -190,8 +198,14 @@ export default function VisitorsBoard({ endpoint = '/api/crm/visitors' }: { endp
                             <Table head={['Button or link', 'Where', 'People', 'Taps']} empty="Nobody has tapped anything yet."
                                 rows={d.clicks.map(c => [`${c.kind === 'wa' ? 'WhatsApp: ' : c.kind === 'call' ? 'Call: ' : c.kind === 'faq' ? 'Question: ' : ''}${c.label}`, PLACE[c.section] || '', c.visits, c.taps])} />
                         </Box>
-                        <Box title="Rooms they were interested in" note="WhatsApp taps and photo views for each room.">
-                            <Table head={['Room', 'WhatsApp', 'Photos', 'All taps']} empty="No room has been tapped yet." rows={d.rooms.map(r => [r.room, r.wa, r.photos, r.taps])} />
+                        <Box title="Rooms they tapped on" note="How many people tapped each room, and whether it was to see photos or to book on WhatsApp.">
+                            <Table head={['Room', 'People', 'WhatsApp', 'Photos', 'All taps']} empty="No room has been tapped yet." rows={d.rooms.map(r => [r.room, r.people, r.wa, r.photos, r.taps])} />
+                        </Box>
+                        <Box title="Dates they picked" note="Each stay a visitor chose on the calendar, most picked first.">
+                            <Table head={['Stay', 'Nights', 'People', 'WhatsApp']} empty="Nobody has picked dates yet." rows={d.stays.map(s => [`${day(s.in)} to ${day(s.out)}`, s.nights, s.people, s.wa])} />
+                        </Box>
+                        <Box title="Nights most wanted" note="How many visitors asked for each night. The % is out of everyone who picked dates.">
+                            <Bars of={d.pickedDates} empty="Nobody has picked dates yet." rows={d.nights.map(x => ({ name: day(x.date), n: x.people }))} />
                         </Box>
                         <Box title="Time of day" note="Visits by the hour they started, Lagos time.">
                             <div className="flex h-28 items-end gap-[3px]" role="img" aria-label="Visits by hour of the day">

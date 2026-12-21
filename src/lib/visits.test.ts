@@ -7,7 +7,7 @@ const body = (over: Record<string, unknown> = {}) => ({
     sid: SID, vid: VID, nth: 1, first: Date.now(), staff: false, page: 'stay-whatsapp', path: '/stay', w: 390, h: 800, sc: 62, secs: 41,
     q: { utm_source: 'meta', utm_campaign: 'dec20-leads', utm_content: '1-kidnapping', fbclid: true }, ref: 'l.instagram.com',
     dw: { hero: 6, rooms: 30, nonsense: 99 },
-    ev: [{ t: 2, k: 'see', l: 'hero' }, { t: 9, k: 'scroll', l: '50' }, { t: 20, k: 'dates', l: 'Mon 21 Dec to Thu 24 Dec, 3 nights' },
+    ev: [{ t: 2, k: 'see', l: 'hero' }, { t: 9, k: 'scroll', l: '50' }, { t: 20, k: 'dates', l: '2026-12-21 to 2026-12-24' },
         { t: 30, k: 'wa', l: 'Book on WhatsApp', s: 'rooms', r: 'Studio in Area 2 Garki', c: 2 }, { t: 31, k: 'hack', l: 'x' }],
     ...over,
 });
@@ -55,7 +55,9 @@ describe('visits', () => {
         expect(s).toMatchObject({ visits: 2, staffHidden: 1, people: 2, wa: 1, waTaps: 2, pickedDates: 1, bounced: 1 });
         expect(s.funnel).toEqual([['Opened the page', 2], ['Scrolled past the top', 1], ['Looked at the rooms', 1], ['Picked dates', 1], ['Tapped WhatsApp', 1]]);
         expect(s.sources.map(x => [x.key, x.visits, x.wa])).toEqual(expect.arrayContaining([['Ad: 1-kidnapping', 1, 1], ['Typed the address or no source', 1, 0]]));
-        expect(s.rooms[0]).toMatchObject({ room: 'Studio in Area 2 Garki', wa: 2 });
+        expect(s.rooms[0]).toMatchObject({ room: 'Studio in Area 2 Garki', people: 1, wa: 2 });
+        expect(s.stays).toEqual([{ in: '2026-12-21', out: '2026-12-24', nights: 3, people: 1, wa: 1 }]);
+        expect(s.nights).toEqual([{ date: '2026-12-21', people: 1 }, { date: '2026-12-22', people: 1 }, { date: '2026-12-23', people: 1 }]);
         expect(s.hours[11]).toBe(2);                               // 10:30 UTC is 11:30 in Lagos
         expect(summarise(rows, { staff: true }).visits).toBe(3);
         expect(summarise(rows, { page: 'lp' }).visits).toBe(0);

@@ -144,9 +144,22 @@ export function summarise(all: VisitRow[], opts: { page?: string; staff?: boolea
     const reached = (pct: number) => rows.filter(r => r.detail.sc >= pct).length;
 
     const clicks = new Map<string, { label: string; kind: Kind; section: string; taps: number; visits: number }>();
-    const rooms = new Map<string, { room: string; wa: number; photos: number; taps: number }>();
+    const rooms = new Map<string, { room: string; people: number; wa: number; photos: number; taps: number }>();
+    // the dates visitors chose on the calendar: each stay, and how many people wanted each night
+    const stays = new Map<string, { in: string; out: string; nights: number; people: number; wa: number }>();
+    const nightsWanted = new Map<string, number>();
     for (const { detail: v } of rows) {
-        const seen = new Set<string>();
+        const seen = new Set<string>(), roomsSeen = new Set<string>(), nightsSeen = new Set<string>();
+        for (const label of new Set(v.ev.filter(e => e.k === 'dates').map(e => e.l || ''))) {
+            const m = /^(\d{4}-\d{2}-\d{2}) to (\d{4}-\d{2}-\d{2})$/.exec(label);
+            if (!m) continue;
+            const a = Date.parse(`${m[1]}T00:00:00Z`), b = Date.parse(`${m[2]}T00:00:00Z`), nights = Math.round((b - a) / 86_400_000);
+            if (!(nights > 0 && nights <= 366)) continue;
+            const st = stays.get(label) || { in: m[1], out: m[2], nights, people: 0, wa: 0 };
+            st.people++; if (v.wa) st.wa++; stays.set(label, st);
+            for (let i = 0; i < nights; i++) nightsSeen.add(new Date(a + i * 86_400_000).toISOString().slice(0, 10));
+        }
+        for (const d of nightsSeen) nightsWanted.set(d, (nightsWanted.get(d) || 0) + 1);
         for (const e of v.ev) {
             if (e.k === 'see' || e.k === 'scroll' || e.k === 'dates' || e.k === 'results' || e.k === 'field') continue;
             const label = sameButton(e.l || e.k), key = `${e.k}|${label}|${e.s || ''}`;
@@ -154,7 +167,8 @@ export function summarise(all: VisitRow[], opts: { page?: string; staff?: boolea
             c.taps += e.c || 1; if (!seen.has(key)) { c.visits++; seen.add(key); }
             clicks.set(key, c);
             if (e.r) {
-                const r = rooms.get(e.r) || { room: e.r, wa: 0, photos: 0, taps: 0 };
+                const r = rooms.get(e.r) || { room: e.r, people: 0, wa: 0, photos: 0, taps: 0 };
+                if (!roomsSeen.has(e.r)) { r.people++; roomsSeen.add(e.r); }
                 r.taps += e.c || 1; if (e.k === 'wa') r.wa += e.c || 1; if (/photo/i.test(label)) r.photos += e.c || 1;
                 rooms.set(e.r, r);
             }
@@ -185,7 +199,9 @@ export function summarise(all: VisitRow[], opts: { page?: string; staff?: boolea
         sources: tally(sourceName), pages: tally(v => PAGES[v.page] || v.page), devices: tally(v => `${v.os} · ${v.app}`), cities: tally(v => v.city ? `${v.city}${v.country && v.country !== 'NG' ? `, ${v.country}` : ''}` : ''),
         hours, days: [...days.values()].sort((a, b) => a.day.localeCompare(b.day)),
         clicks: [...clicks.values()].sort((a, b) => b.visits - a.visits || b.taps - a.taps).slice(0, 40),
-        rooms: [...rooms.values()].sort((a, b) => b.wa - a.wa || b.taps - a.taps).slice(0, 30),
+        rooms: [...rooms.values()].sort((a, b) => b.wa - a.wa || b.people - a.people || b.taps - a.taps).slice(0, 30),
+        stays: [...stays.values()].sort((a, b) => b.people - a.people || a.in.localeCompare(b.in)).slice(0, 30),
+        nights: [...nightsWanted.entries()].map(([date, people]) => ({ date, people })).sort((a, b) => a.date.localeCompare(b.date)).slice(0, 45),
         latest: rows.slice(0, 150).map(r => ({
             id: r.id, at: r.at, page: PAGES[r.detail.page] || r.detail.page, source: sourceName(r.detail), city: r.detail.city || '', device: `${r.detail.os} · ${r.detail.app}`,
             secs: r.detail.secs, scroll: r.detail.sc, wa: r.detail.wa, call: r.detail.call, back: r.detail.back, staff: r.detail.staff, nth: r.detail.nth, person: r.detail.vid.slice(0, 6),

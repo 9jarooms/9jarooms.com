@@ -220,7 +220,7 @@ export default function LpBooking({ rooms, whatsapp, accent, accentDark, today, 
         : `Hi 9jaRooms, I am looking for the ${r.title} (${naira(r.price)} a night). Which dates are free?${ref}`);
     // for the owner's Visitors screen: the dates a visitor chose, and what came back for them
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    useEffect(() => { if (stayKey) visitEvent('dates', `${stayText}, ${nightsText}`, { s: 'rooms' }); }, [stayKey]);
+    useEffect(() => { if (stayKey) visitEvent('dates', `${ci} to ${co}`, { s: 'rooms' }); }, [stayKey]);
     // eslint-disable-next-line react-hooks/exhaustive-deps
     useEffect(() => { if (stayKey && confirmed) visitEvent('results', `${freeCount} of ${online_.length} room types free`, { s: 'rooms' }); }, [stayKey, !!confirmed]);
     const lead = (r: LpRoom) => trackLead({ content_name: r.title, page, nights: nights || undefined, value: nights ? nights * r.price : undefined });
