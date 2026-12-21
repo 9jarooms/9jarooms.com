@@ -1,6 +1,6 @@
 import Image from 'next/image';
 import Link from 'next/link';
-import { Oswald, Roboto } from 'next/font/google';
+import { MapPin, ShieldCheck, Sun, BadgeCheck, MessageCircle, Phone } from 'lucide-react';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { loadGroups } from '@/lib/groups';
 import { readAllIn } from '@/lib/supabase/read-all';
@@ -17,26 +17,27 @@ import LpBooking, { type LpRoom } from '../lp/LpBooking';
 //               [room] from [dates], [N nights]" to the team on WhatsApp. Meta event: Lead.
 //   /stay/book  (mode 'book') the guest picks dates and a room and pays here through Paystack.
 //               Meta event: Purchase (sent when the money is confirmed).
-// Built from the "lp" skill (the Urban Kinetics /v2 template, the same look as /lp), with the rooms
-// moved up under the video. Rooms that are not website rooms are shown on both pages and asked for on
-// WhatsApp, never sold online. Not linked from the site, not indexed.
+// The sections follow the "lp" skill (promise, video, rooms, old vs new, 3 steps, promise, who it is
+// for, FAQ, two options); the LOOK is the main website's (owner, 20 Dec: "match our original website"):
+// its font, white header, photo hero, green strip, rounded white cards and dark green block. Rooms that
+// are not website rooms are shown on both pages and asked for on WhatsApp, never sold online.
+// Not linked from the site, not indexed.
 
-const display = Oswald({ subsets: ['latin'], weight: ['500', '700'], variable: '--font-display' });
-const body = Roboto({ subsets: ['latin'], weight: ['400', '500', '700'], variable: '--font-lp' });
+const G = '#008737';          // 9jaRooms green (the site's green-500)
+const G_DARK = '#005A23';
+const LIME = '#9BE870';       // the site's promise pill
+const INK = '#0c1a0e';        // the site's dark green block
 
-const G = '#008737';          // 9jaRooms green
-const G_DARK = '#005C25';
-
-const D = 'lp-d font-bold uppercase';
-const WRAP = 'mx-auto w-full max-w-[720px] px-5 lg:max-w-[1120px] lg:px-10';
-const H2 = `${D} text-[2rem] leading-[1.05] tracking-tight text-[#111] sm:text-[2.6rem] lg:text-[3rem]`;
-const P = 'mt-5 text-[1.12rem] leading-[1.7] text-[#2b2b2b]';
-const MARK = 'bg-[linear-gradient(transparent_55%,#FFE45C_55%)] px-0.5';
+const WRAP = 'mx-auto w-full max-w-7xl px-4 sm:px-6 lg:px-10';
+const KICKER = 'text-green-600 text-[10px] font-bold uppercase tracking-widest mb-1.5';
+const H2 = 'text-[22px] md:text-3xl font-bold text-gray-900 tracking-tight';
 
 const naira = (n: number) => `₦${Math.round(n).toLocaleString('en-NG')}`;
 const waLink = (number: string, text: string) =>
     `https://wa.me/${number.replace(/[^0-9]/g, '').replace(/^0/, '234')}?text=${encodeURIComponent(text)}`;
 const isStudio = (name: string) => /studio/i.test(name);
+// listings whose first photo is a designed cover (area and price written on it), not the room
+const COVER_FIRST = new Set(['wuye-studio-room-40000']);
 
 const STUDIO_INCLUDES = [
     'Double bed with fresh linen',
@@ -47,25 +48,23 @@ const STUDIO_INCLUDES = [
     'Solar power',
 ];
 
-function Cta({ label, sub, left = false }: { label: string; sub: string; left?: boolean }) {
+function Cta({ label, sub, center = true, dark = false }: { label: string; sub?: string; center?: boolean; dark?: boolean }) {
     return (
-        <div className={`mt-9 text-center ${left ? 'lg:text-left' : ''}`}>
-            <a href="#rooms"
-                className="inline-flex w-full max-w-[560px] items-center justify-center rounded-lg px-4 py-5 text-white transition hover:translate-y-[2px]"
-                style={{ background: G, boxShadow: `0 6px 0 ${G_DARK}` }}>
-                <span className={`${D} text-[1.12rem] tracking-wide sm:text-[1.5rem]`}>{label}</span>
+        <div className={`mt-8 ${center ? 'text-center' : ''}`}>
+            <a href="#rooms" className="btn-press inline-flex w-full max-w-[420px] items-center justify-center rounded-xl px-5 py-4 text-[15px] font-bold text-white transition-colors hover:bg-green-600" style={{ background: G }}>
+                {label}
             </a>
-            <p className="mt-3 text-[0.92rem] text-[#666]">{sub}</p>
+            {sub && <p className={`mt-2.5 text-[13px] ${dark ? 'text-white/55' : 'text-gray-400'}`}>{sub}</p>}
         </div>
     );
 }
 
 function Ticks({ items, cross = false }: { items: string[]; cross?: boolean }) {
     return (
-        <ul className="mt-5 space-y-3">
+        <ul className="mt-4 space-y-2.5">
             {items.map(t => (
-                <li key={t} className="flex gap-3 text-[1.1rem] leading-[1.5] text-[#222]">
-                    <span className="mt-[3px] flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[0.8rem] font-bold text-white" style={{ background: cross ? '#999' : G }}>{cross ? '✕' : '✓'}</span>
+                <li key={t} className="flex gap-2.5 text-[15px] leading-[1.5] text-gray-700">
+                    <span className={`mt-[2px] flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[11px] font-bold ${cross ? 'bg-gray-200 text-gray-500' : 'bg-green-100 text-green-700'}`}>{cross ? '✕' : '✓'}</span>
                     <span>{t}</span>
                 </li>
             ))}
@@ -99,22 +98,38 @@ export default async function StayPage({ mode }: { mode: 'whatsapp' | 'book' }) 
         const takenBy = new Map<string, string[]>();
         for (const x of slots) if (isBlockedSlot(x, now)) takenBy.set(x.room_id, [...(takenBy.get(x.room_id) || []), x.date]);
         for (const id of await overstayRooms(db)) takenBy.set(id, [...(takenBy.get(id) || []), today]);
-        rooms = live.map(g => {
+        // WhatsApp page (owner, 20 Dec 2026): no "free / not free" check at all. Every room can be sent to
+        // the team with the dates, and the team says on WhatsApp what is available. The booking page keeps
+        // the check, because a guest can only pay for a room that is free.
+        const askAll = mode === 'whatsapp';
+        const cards: (LpRoom & { area: string; studio: boolean })[] = [];
+        for (const g of live) {
             const studio = isStudio(g.name);
-            const w = webBySlug.get(g.slug);
+            const w = askAll ? undefined : webBySlug.get(g.slug);
             const fallback = studio ? '/lp/studio-0612.jpg' : '/lp/studio-0598.jpg';
-            return {
-                slug: g.slug, price: g.price,
+            // the card shows the room itself: a listing's first photo, except where that is a designed cover
+            const pics = COVER_FIRST.has(g.slug) ? g.images.slice(1) : g.images;
+            const card = {
+                slug: g.slug, price: g.price, area: g.area, studio,
                 units: w ? w.members.flatMap(m => m.unitIds.map(u => takenBy.get(u) || [])) : [],
                 ask: !w,
                 title: g.title,
-                // a listing's first picture is often its designed cover (area and price written on it)
-                image: g.images[1] || g.images[0] || fallback,
-                photos: g.images.length ? g.images.slice(0, 16) : [fallback],
+                image: pics[0] || fallback,
+                photos: pics.length ? pics.slice(0, 16) : [fallback],
                 kind: studio ? 'Private studio. Your own kitchenette and bathroom.' : 'Your own room. The kitchen and sitting area are shared.',
                 includes: g.includes?.length ? g.includes : studio ? STUDIO_INCLUDES : [],
             };
-        });
+            // two room types that are the same thing to a guest (same area, same kind, same price, both asked
+            // for on WhatsApp, e.g. Kaura's "Room with Balcony" and "Room with Big Balcony") show as one card
+            const twin = card.ask && cards.find(c => c.ask && c.area === card.area && c.studio === card.studio && c.price === card.price);
+            if (twin) {
+                twin.photos = [...new Set([...twin.photos, ...card.photos])].slice(0, 16);
+                if (card.title.length < twin.title.length) twin.title = card.title;
+                continue;
+            }
+            cards.push(card);
+        }
+        rooms = cards.map(({ area: _a, studio: _s, ...c }) => { void _a; void _s; return c; });
     } catch (e) { console.error('[stay]', e instanceof Error ? e.message : e); }
 
     const book = mode === 'book' && online;
@@ -124,8 +139,8 @@ export default async function StayPage({ mode }: { mode: 'whatsapp' | 'book' }) 
     const page = mode === 'book' ? 'stay-book' : 'stay-whatsapp';
     const refCode = mode === 'book' ? 'STAY-B' : 'STAY-W';
     const wa = waLink(whatsapp, `Hi 9jaRooms, I have a question about your rooms in Abuja. (Ref: ${refCode})`);
-    const cta = book ? 'Pick my dates and book' : 'Pick my dates and room';
-    const ctaSub = book ? 'See every room that is free and pay here in two minutes.' : 'See every room, then send us your dates on WhatsApp in one tap.';
+    const cta = book ? 'Check my dates and book' : 'See the rooms';
+    const ctaSub = book ? 'See every room that is free and pay here in two minutes.' : 'Pick your dates and a room. It goes to us on WhatsApp in one tap.';
 
     const COMPARE: [string, string][] = [
         ['₦50,000 or more a night', `From ${FROM} a night`],
@@ -162,189 +177,215 @@ export default async function StayPage({ mode }: { mode: 'whatsapp' | 'book' }) 
         ['I would rather talk to someone first.', 'No problem. Tap any WhatsApp link on this page and ask us anything.'],
     ];
 
-    return (
-        <div className={`${display.variable} ${body.variable} min-h-screen scroll-smooth bg-[#f6f4ef] pb-24 font-[family-name:var(--font-lp)] text-[#111] sm:pb-0`} data-page={page}>
-            {/* the site's own heading font is set on h1-h3, so the template's display font needs the last word */}
-            <style>{`.lp-d{font-family:var(--font-display),'Arial Narrow',sans-serif !important;letter-spacing:.005em} html{scroll-behavior:smooth}`}</style>
-            <div className="px-4 py-3 text-center text-[0.95rem] font-bold text-white sm:text-[1.05rem]" style={{ background: G }}>
-                ATTENTION: For people coming to Abuja for a few days who want a clean, private room without overpaying.
-            </div>
 
-            {/* promise + video */}
-            <section className="pb-12 pt-8 sm:pt-12 lg:pb-16 lg:pt-16">
-                <div className={`${WRAP} lg:grid lg:grid-cols-[1.2fr_0.8fr] lg:items-center lg:gap-x-14`}>
-                    <div className="text-center lg:col-start-1 lg:row-start-1 lg:text-left">
-                        <Image src="/logo-transparent.png" alt="9jaRooms" width={160} height={48} className="mx-auto h-10 w-auto lg:mx-0" priority />
-                        <p className="mt-7 text-[0.95rem] font-semibold uppercase tracking-[0.12em] text-[#666]">9jaRooms · Budget-friendly rooms in Abuja</p>
-                        <h1 className={`${D} mt-3 text-[2.6rem] leading-[1.02] tracking-tight text-[#111] sm:text-[3.7rem] lg:text-[4.4rem]`}>
-                            Affordable rooms in Abuja from <span className={MARK}>{FROM} a night</span>
+    const trust = ['No caution fee', 'Solar power, no NEPA wahala', 'Move-or-refund promise', '80+ rooms across Abuja', 'Real photos of the real room', `From ${FROM} a night`];
+    const trustRepeated = [...trust, ...trust];
+
+    return (
+        <div className="min-h-[100dvh] bg-[#fafaf8] pb-20 sm:pb-0" data-page={page}>
+            {/* header: the site's, without the menu (an ad page keeps the guest on the rooms) */}
+            <header className="sticky top-0 z-50 border-b border-black/[0.06] bg-white/95 shadow-sm backdrop-blur-md">
+                <div className={`${WRAP} flex h-[60px] items-center justify-between`}>
+                    <Image src="/logo-transparent.png" alt="9jaRooms" width={120} height={36} className="h-[1.925rem] w-auto object-contain" priority />
+                    <div className="flex items-center gap-2">
+                        <a href={`tel:${whatsapp.replace(/[^0-9+]/g, '')}`} aria-label="Call us" className="btn-press flex h-9 w-9 items-center justify-center rounded-full border border-gray-200 text-gray-700 transition-all hover:border-gray-900 hover:bg-gray-900 hover:text-white"><Phone size={16} /></a>
+                        <a href={wa} target="_blank" rel="noopener noreferrer" className="btn-press inline-flex h-9 items-center gap-1.5 rounded-full border border-gray-200 px-3.5 text-[13px] font-semibold text-gray-800 transition-all hover:border-gray-900 hover:bg-gray-900 hover:text-white"><MessageCircle size={15} /> WhatsApp</a>
+                    </div>
+                </div>
+            </header>
+
+            <main>
+                {/* hero: the site's photo hero, on one of our own rooms */}
+                <section className="relative flex flex-col items-center justify-center text-center" style={{ minHeight: 'clamp(440px, 62vh, 640px)' }}>
+                    <div className="absolute inset-0 overflow-hidden">
+                        <Image src="/lp/studio-0631.jpg" alt="One of our studios in Garki" fill priority quality={80} sizes="100vw" className="object-cover object-center" />
+                        <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-black/40 to-black/20" />
+                    </div>
+                    <div className="relative z-10 mx-auto flex w-full max-w-3xl flex-col items-center px-4 py-12 sm:px-6 sm:py-16">
+                        <p className="mb-3 text-[10px] font-bold uppercase tracking-widest text-[#9BE870] sm:text-[11px]">Budget-friendly rooms in Abuja</p>
+                        <h1 className="mb-4 text-[34px] font-bold leading-[1.08] tracking-tight text-white sm:text-5xl lg:text-6xl">
+                            Affordable rooms in Abuja,<br className="hidden sm:block" /> from {FROM} a night.
                         </h1>
-                        <p className="mt-5 text-[1.2rem] leading-[1.55] text-[#333] sm:text-[1.3rem]">No caution fee. No hidden charges. Real photos of the real room.</p>
-                        <p className="mt-3 text-[1.02rem] leading-[1.55] text-[#555]">Private studios and single rooms in {areas.size || 5} areas of Abuja, on solar power.</p>
+                        <p className="mb-6 max-w-md text-[15px] text-white/75 sm:text-base">No caution fee. No hidden charges. Real photos of the real room, in {areas.size || 5} areas of Abuja.</p>
+                        <div className="mb-2 flex flex-wrap justify-center gap-2">
+                            <span className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-bold leading-none" style={{ background: LIME, color: INK }}><ShieldCheck size={13} strokeWidth={2.5} /> Move-or-refund promise</span>
+                            <span className="inline-flex items-center gap-1 rounded-full bg-white/95 px-2.5 py-1 text-[11px] font-bold leading-none text-green-800"><BadgeCheck size={13} strokeWidth={2.5} /> No caution fee</span>
+                            <span className="inline-flex items-center gap-1 rounded-full bg-white/95 px-2.5 py-1 text-[11px] font-bold leading-none text-green-800"><Sun size={13} strokeWidth={2.5} /> Solar power</span>
+                        </div>
+                        <Cta label={cta} sub={ctaSub} dark />
                     </div>
-                    <div className="mt-8 lg:col-start-2 lg:row-span-2 lg:row-start-1 lg:mt-0">
-                        <LpVideo src="/lp/studio-kidnap.mp4" poster="/lp/studio-kidnap-poster.jpg" accent={G} />
-                        <p className="mt-2 text-center text-[0.9rem] text-[#666]">Watch this 37 second video first. Tap for sound.</p>
+                    <div className="absolute bottom-0 left-0 right-0 h-16 bg-gradient-to-t from-[#fafaf8] to-transparent" />
+                </section>
+
+                {/* the site's green strip */}
+                <div className="overflow-hidden py-3" style={{ background: G }}>
+                    <div className="marquee-track">
+                        {trustRepeated.map((item, i) => (
+                            <span key={i} className="flex shrink-0 items-center">
+                                <span className="whitespace-nowrap px-6 text-[10px] font-semibold uppercase tracking-widest text-white sm:px-8 sm:text-[11px]">{item}</span>
+                                <span className="text-white/30">·</span>
+                            </span>
+                        ))}
                     </div>
-                    <div className="lg:col-start-1 lg:row-start-2">
-                        <Cta label={cta} sub={ctaSub} left />
-                        <div className="mx-auto mt-10 grid max-w-[560px] grid-cols-3 gap-3 text-center lg:mx-0">
-                            {[['60+', 'rooms in Abuja'], [String(areas.size || 5), 'areas to choose from'], ['₦0', 'caution fee']].map(([v, l]) => (
-                                <div key={l} className="rounded-lg border border-[#e2dfd7] bg-white px-2 py-4">
-                                    <div className={`${D} text-[1.9rem]`} style={{ color: G }}>{v}</div>
-                                    <div className="text-[0.8rem] leading-tight text-[#555]">{l}</div>
+                </div>
+
+                {/* the video */}
+                <section className={`${WRAP} pt-10 md:pt-14`}>
+                    <div className="grid items-center gap-6 rounded-2xl border border-gray-100 bg-white p-4 sm:p-6 md:grid-cols-[1fr_340px] md:gap-10 md:p-10">
+                        <div className="order-2 md:order-1">
+                            <p className={KICKER}>Watch this first</p>
+                            <h2 className={H2}>“Is this a scam?” We hear it a lot.</h2>
+                            <p className="mt-3 text-[15px] leading-relaxed text-gray-500">People see our prices and think it is too good to be true. So we show you the real room, the real price, and everything you get. 37 seconds. Tap the video for sound.</p>
+                            <Ticks items={['Your own room, clean and private', 'No caution fee, nothing extra at check-out', 'A caretaker you can call or WhatsApp']} />
+                        </div>
+                        <div className="order-1 mx-auto w-full max-w-[340px] md:order-2">
+                            <LpVideo src="/lp/studio-kidnap.mp4" poster="/lp/studio-kidnap-poster.jpg" accent={G} />
+                        </div>
+                    </div>
+                </section>
+
+                {/* the rooms: dates first, then every room with its photos */}
+                <section id="rooms" className={`${WRAP} scroll-mt-16 pt-10 md:pt-16`}>
+                    <p className={KICKER}>All our rooms</p>
+                    <h2 className={H2}>{book ? 'Pick your dates. See what is free.' : 'Pick your dates and a room.'}</h2>
+                    <p className="mt-2 max-w-2xl text-[15px] text-gray-500">
+                        {book ? 'We show you every room that is free for your dates, with the price. Pay here in two minutes.'
+                            : 'Tap a room and your room and dates go to us on WhatsApp, already typed in. We reply with your payment link.'}
+                    </p>
+                    {rooms.length > 0 ? (
+                        <LpBooking rooms={rooms} whatsapp={whatsapp} accent={G} accentDark={G_DARK} today={today} online={online} mode={book ? 'book' : 'whatsapp'} page={page} refCode={refCode} look="site" />
+                    ) : (
+                        <div className="mt-6 max-w-[560px] rounded-2xl border border-gray-100 bg-white px-5 py-7 text-center">
+                            <p className="text-[15px] text-gray-600">Send us your dates and we will book you in.</p>
+                            <a href={wa} target="_blank" rel="noopener noreferrer" className="btn-press mt-4 inline-flex w-full items-center justify-center rounded-xl px-4 py-4 text-[15px] font-bold text-white" style={{ background: G }}>Book on WhatsApp</a>
+                        </div>
+                    )}
+                </section>
+
+                {/* the site's stats strip */}
+                <section className={`${WRAP} py-10 md:py-14`}>
+                    <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+                        {[['80+', 'Rooms in Abuja'], ['90%', 'Avg Occupancy'], ['4.8★', 'Guest Rating'], ['2022', 'Serving Abuja Since']].map(([v, l]) => (
+                            <div key={l} className="rounded-2xl border border-gray-100 bg-white p-4 sm:p-5">
+                                <p className="text-2xl font-bold tabular-nums text-gray-900 sm:text-3xl">{v}</p>
+                                <p className="mt-1 text-[10px] font-medium uppercase tracking-wide text-gray-400 sm:text-xs">{l}</p>
+                            </div>
+                        ))}
+                    </div>
+                </section>
+
+                {/* old way vs new way: the site's dark green block */}
+                <section className="relative mx-4 mb-10 overflow-hidden rounded-2xl text-white sm:mx-6 sm:rounded-3xl lg:mx-10" style={{ background: INK }}>
+                    <div className="pointer-events-none absolute right-0 top-0 h-80 w-80 -translate-y-1/3 translate-x-1/3 rounded-full bg-green-900/20 blur-[80px]" />
+                    <div className="relative mx-auto max-w-4xl px-5 py-10 sm:px-10 md:py-14">
+                        <p className="mb-1.5 text-[10px] font-bold uppercase tracking-widest text-[#9BE870]">Why guests switch</p>
+                        <h2 className="text-[22px] font-bold tracking-tight md:text-3xl">A hotel or Airbnb vs 9jaRooms</h2>
+                        <div className="mt-6 overflow-hidden rounded-2xl border border-white/10 text-[14px] sm:text-[15px]">
+                            <div className="grid grid-cols-2 text-[11px] font-bold uppercase tracking-widest">
+                                <div className="bg-white/[0.04] px-4 py-3 text-white/50">Hotel or Airbnb</div>
+                                <div className="px-4 py-3" style={{ background: G }}>9jaRooms</div>
+                            </div>
+                            {COMPARE.map(([a, b]) => (
+                                <div key={a} className="grid grid-cols-2 border-t border-white/10">
+                                    <div className="flex gap-2 bg-white/[0.04] px-4 py-3.5 text-white/55"><span className="text-[#ff8a8a]">✕</span><span>{a}</span></div>
+                                    <div className="flex gap-2 px-4 py-3.5"><span className="text-[#9BE870]">✓</span><span>{b}</span></div>
                                 </div>
                             ))}
                         </div>
+                        <Cta label={cta} sub={ctaSub} center={false} dark />
                     </div>
-                </div>
-            </section>
+                </section>
 
-            {/* the rooms: dates first, then every room with its photos */}
-            <section id="rooms" className="scroll-mt-4 border-y border-[#e5e5e5] bg-white py-14 lg:py-20">
-                <div className={WRAP}>
-                    <h2 className={`${H2} text-center`}>All our rooms. <span className={MARK}>Pick your dates.</span></h2>
-                    <p className="mx-auto mt-3 max-w-[640px] text-center text-[1.1rem] text-[#555]">
-                        {book ? 'Tell us your dates. We show you every room that is free, and you pay here. It takes two minutes.'
-                            : 'Tell us your dates and tap a room. Your room and dates go to us on WhatsApp, already typed in.'}
-                    </p>
-                    {rooms.length > 0 ? (
-                        <LpBooking rooms={rooms} whatsapp={whatsapp} accent={G} accentDark={G_DARK} today={today} online={online} mode={book ? 'book' : 'whatsapp'} page={page} refCode={refCode} />
-                    ) : (
-                        <div className="mx-auto mt-8 max-w-[560px] rounded-xl border border-[#ddd] bg-white px-5 py-7 text-center">
-                            <p className="text-[1.05rem] text-[#444]">Send us your dates and we will book you in.</p>
-                            <a href={wa} target="_blank" rel="noopener noreferrer" className={`${D} mt-4 inline-flex w-full items-center justify-center rounded-lg px-4 py-4 text-[1.15rem] tracking-wide text-white`} style={{ background: G, boxShadow: `0 5px 0 ${G_DARK}` }}>Book on WhatsApp</a>
-                        </div>
-                    )}
-                </div>
-            </section>
-
-            {/* old way vs new way */}
-            <section className="bg-[#111] py-16 text-white lg:py-20">
-                <div className={WRAP}>
-                    <h2 className={`${D} text-center text-[2rem] leading-[1.05] sm:text-[2.6rem] lg:text-[3rem]`}>A hotel or Airbnb vs <span className="text-[#FFE45C]">9jaRooms</span></h2>
-                    <div className="mx-auto mt-8 max-w-[860px] overflow-hidden rounded-xl border border-white/15 text-[1.02rem] lg:text-[1.1rem]">
-                        <div className={`${D} grid grid-cols-2 text-[0.95rem] tracking-wide`}>
-                            <div className="bg-white/5 px-4 py-3 text-white/60 lg:px-6">Hotel or Airbnb</div>
-                            <div className="px-4 py-3 lg:px-6" style={{ background: G }}>9jaRooms</div>
-                        </div>
-                        {COMPARE.map(([a, b]) => (
-                            <div key={a} className="grid grid-cols-2 border-t border-white/10">
-                                <div className="flex gap-2 bg-white/5 px-4 py-3.5 text-white/65 lg:px-6"><span className="text-[#ff6b6b]">✕</span><span>{a}</span></div>
-                                <div className="flex gap-2 px-4 py-3.5 lg:px-6"><span className="text-[#5ee07a]">✓</span><span>{b}</span></div>
-                            </div>
-                        ))}
-                    </div>
-                    <Cta label={cta} sub={ctaSub} />
-                </div>
-            </section>
-
-            {/* 3 steps */}
-            <section className="py-16 lg:py-20">
-                <div className={WRAP}>
-                    <h2 className={`${H2} text-center`}>How it works</h2>
-                    <p className="mt-3 text-center text-[1.1rem] text-[#555]">Three steps. That is all.</p>
-                    <div className="mx-auto mt-9 max-w-[560px] space-y-7 lg:grid lg:max-w-none lg:grid-cols-3 lg:gap-6 lg:space-y-0">
+                {/* 3 steps */}
+                <section className={`${WRAP} py-6 md:py-10`}>
+                    <p className={KICKER}>How it works</p>
+                    <h2 className={H2}>Three steps. That is all.</h2>
+                    <div className="mt-6 grid gap-3 md:grid-cols-3 md:gap-5">
                         {STEPS.map(([t, d], i) => (
-                            <div key={t} className="flex gap-4 lg:flex-col lg:rounded-xl lg:border lg:border-[#e2dfd7] lg:bg-white lg:p-7">
-                                <span className={`${D} flex h-12 w-12 shrink-0 items-center justify-center rounded-full text-[1.4rem] text-white`} style={{ background: G }}>{i + 1}</span>
-                                <div><p className="text-[1.2rem] font-bold text-[#111]">{t}</p><p className="mt-1 text-[1.05rem] leading-[1.6] text-[#444]">{d}</p></div>
+                            <div key={t} className="rounded-2xl border border-gray-100 bg-white p-5 sm:p-6">
+                                <span className="flex h-9 w-9 items-center justify-center rounded-full bg-green-100 text-[15px] font-bold text-green-700">{i + 1}</span>
+                                <p className="mt-4 text-[17px] font-bold tracking-tight text-gray-900">{t}</p>
+                                <p className="mt-1.5 text-[14px] leading-relaxed text-gray-500">{d}</p>
                             </div>
                         ))}
                     </div>
-                </div>
-            </section>
+                </section>
 
-            {/* the promise */}
-            <section className="border-y border-[#e5e5e5] bg-white py-16 lg:py-20">
-                <div className={WRAP}>
-                    <div className="mx-auto max-w-[820px] rounded-2xl border-[3px] border-dashed bg-white px-5 py-9 sm:px-9 lg:px-14 lg:py-12" style={{ borderColor: G }}>
-                        <div className={`${D} mx-auto flex h-24 w-24 flex-col items-center justify-center rounded-full text-white`} style={{ background: G, boxShadow: '0 0 0 4px #FFE45C' }}>
-                            <span className="text-[0.7rem] tracking-wider">Our</span><span className="text-[1.2rem] leading-none">Room</span><span className="text-[0.7rem] tracking-wider">Promise</span>
-                        </div>
-                        <h2 className={`${D} mt-6 text-center text-[1.9rem] leading-[1.05] text-[#111] sm:text-[2.2rem] lg:text-[2.6rem]`}>
-                            Not happy with your room? You are <span className={MARK}>not stuck with it</span><a href="#terms" className="align-super text-[1rem] no-underline" style={{ color: G }}>*</a>
-                        </h2>
-                        <p className={P}>Here is the deal. You do two things:</p>
+                {/* the promise + who it is for */}
+                <section className={`${WRAP} grid gap-4 py-6 md:grid-cols-2 md:gap-5 md:py-10`}>
+                    <div className="rounded-2xl border-2 bg-white p-6 sm:p-8" style={{ borderColor: LIME }}>
+                        <span className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-bold leading-none" style={{ background: LIME, color: INK }}><ShieldCheck size={13} strokeWidth={2.5} /> Move-or-refund promise</span>
+                        <h2 className="mt-4 text-[22px] font-bold tracking-tight text-gray-900 md:text-2xl">Not happy with your room? You are not stuck with it.<a href="#terms" className="align-super text-[14px] no-underline" style={{ color: G }}>*</a></h2>
+                        <p className="mt-3 text-[15px] text-gray-500">You do two things:</p>
                         <Ticks items={['Check the room when you arrive', 'Tell us within 1 hour if you are not happy']} />
-                        <p className={P}>We move you to another room of the same kind if one is free. If you would rather leave, we refund you.</p>
-                        <p className="mt-4 text-[0.95rem] text-[#666]">*No small print hiding anywhere. <a href="#terms" className="font-bold underline">Read the terms here.</a></p>
+                        <p className="mt-4 text-[15px] leading-relaxed text-gray-600">We move you to another room of the same kind if one is free. If you would rather leave, we refund you.</p>
+                        <p className="mt-3 text-[13px] text-gray-400">*No small print hiding anywhere. <a href="#terms" className="font-semibold underline">Read the terms.</a></p>
                     </div>
-                    <Cta label={cta} sub={ctaSub} />
-                </div>
-            </section>
-
-            {/* who it is for */}
-            <section className="py-16 lg:py-20">
-                <div className={WRAP}>
-                    <h2 className={`${H2} text-center`}>Is 9jaRooms <span style={{ color: G }}>for you?</span></h2>
-                    <div className="mx-auto mt-9 grid max-w-[900px] gap-8 sm:grid-cols-2">
-                        <div>
-                            <p className={`${D} text-[1.3rem] text-[#111]`}>This is for you if</p>
-                            <Ticks items={['You are in Abuja for a few days or weeks', 'You want clean, private and affordable', 'You want to know the real price before you come', 'You want someone to call when you land']} />
-                        </div>
-                        <div>
-                            <p className={`${D} text-[1.3rem] text-[#777]`}>This is not for you if</p>
-                            <Ticks cross items={['You want a pool, a gym or room service', 'You are planning a party', 'You need space for a large group', 'You are only looking, with no dates']} />
+                    <div className="rounded-2xl border border-gray-100 bg-white p-6 sm:p-8">
+                        <p className={KICKER}>Is it for you?</p>
+                        <div className="grid gap-6 sm:grid-cols-2 md:grid-cols-1 lg:grid-cols-2">
+                            <div>
+                                <p className="text-[16px] font-bold text-gray-900">This is for you if</p>
+                                <Ticks items={['You are in Abuja for a few days or weeks', 'You want clean, private and affordable', 'You want to know the real price first', 'You want someone to call when you land']} />
+                            </div>
+                            <div>
+                                <p className="text-[16px] font-bold text-gray-400">This is not for you if</p>
+                                <Ticks cross items={['You want a pool, a gym or room service', 'You are planning a party', 'You need space for a large group', 'You are only looking, with no dates']} />
+                            </div>
                         </div>
                     </div>
-                    <Cta label={cta} sub={ctaSub} />
-                </div>
-            </section>
+                </section>
 
-            {/* FAQ + terms */}
-            <section className="border-t border-[#e5e5e5] bg-white py-16 lg:py-20">
-                <div className={WRAP}>
-                    <h2 className={`${H2} text-center`}>Questions people ask us</h2>
-                    <p className="mt-3 text-center text-[1.1rem] text-[#555]">Straight answers, even when the answer is no.</p>
-                    <div className="mt-8 grid gap-3 lg:grid-cols-2 lg:items-start lg:gap-4">
+                {/* FAQ + terms */}
+                <section className={`${WRAP} py-6 md:py-10`}>
+                    <p className={KICKER}>Questions people ask us</p>
+                    <h2 className={H2}>Straight answers, even when the answer is no.</h2>
+                    <div className="mt-6 grid gap-2.5 lg:grid-cols-2 lg:items-start lg:gap-3">
                         {FAQ.map(([q, a]) => (
-                            <details key={q} className="group rounded-lg border border-[#ddd] bg-white px-5 py-4">
-                                <summary className="flex cursor-pointer list-none items-center justify-between gap-4 text-[1.08rem] font-bold text-[#111]">{q}<span className="text-[1.4rem] leading-none transition group-open:rotate-45">+</span></summary>
-                                <p className="mt-3 text-[1.03rem] leading-[1.65] text-[#444]">{a}</p>
+                            <details key={q} className="group rounded-2xl border border-gray-100 bg-white px-5 py-4">
+                                <summary className="flex cursor-pointer list-none items-center justify-between gap-4 text-[15px] font-semibold text-gray-900">{q}<span className="text-[20px] leading-none text-gray-400 transition group-open:rotate-45">+</span></summary>
+                                <p className="mt-2.5 text-[14px] leading-relaxed text-gray-500">{a}</p>
                             </details>
                         ))}
                     </div>
-                    <div id="terms" className="mx-auto mt-10 max-w-[820px] scroll-mt-6 rounded-xl border border-[#ddd] bg-[#fafafa] px-5 py-6 lg:px-9 lg:py-8">
-                        <p className={`${D} text-[1.5rem] text-[#111]`}>The room promise, in plain words</p>
-                        <ul className="mt-4 list-disc space-y-2 pl-5 text-[1.02rem] leading-[1.6] text-[#444]">
+                    <div id="terms" className="mt-5 scroll-mt-20 rounded-2xl border border-gray-100 bg-white px-5 py-6 sm:px-8">
+                        <p className="text-[16px] font-bold text-gray-900">The move-or-refund promise, in plain words</p>
+                        <ul className="mt-3 list-disc space-y-1.5 pl-5 text-[14px] leading-relaxed text-gray-500">
                             <li>Check the room when you arrive.</li>
                             <li>If you are not happy, tell your caretaker or message us within 1 hour of arriving.</li>
                             <li>If another room of the same kind is free, we move you to it.</li>
                             <li>If you would rather leave, we refund you.</li>
                             <li>After the first hour, or once you have settled in, the booking stands.</li>
                         </ul>
-                        <p className="mt-4 text-[0.95rem] text-[#666]">The full booking terms are at <Link href="/terms" className="font-bold underline">9jarooms.com/terms</Link>.</p>
+                        <p className="mt-3 text-[13px] text-gray-400">The full booking terms are at <Link href="/terms" className="font-semibold underline">9jarooms.com/terms</Link>.</p>
                     </div>
-                </div>
-            </section>
+                </section>
 
-            {/* close */}
-            <section className="py-16 lg:py-20">
-                <div className={WRAP}>
+                {/* close */}
+                <section className={`${WRAP} pb-14 pt-6 md:pb-20 md:pt-10`}>
                     <h2 className={`${H2} text-center`}>You have two options</h2>
-                    <div className="mx-auto mt-8 grid max-w-[900px] gap-4 sm:grid-cols-2">
-                        <div className="rounded-xl border border-[#ddd] bg-[#fafafa] px-5 py-6 lg:px-7 lg:py-8">
-                            <p className={`${D} text-[1.3rem] text-[#888]`}>Option 1</p>
-                            <p className="mt-2 text-[1.05rem] leading-[1.6] text-[#666]">Close this page. Keep scrolling listings. Pay ₦50,000 or more a night, plus a caution fee, and hope the room looks like the photos.</p>
+                    <div className="mx-auto mt-6 grid max-w-4xl gap-3 sm:grid-cols-2 sm:gap-5">
+                        <div className="rounded-2xl border border-gray-100 bg-white p-6">
+                            <p className="text-[11px] font-bold uppercase tracking-widest text-gray-400">Option 1</p>
+                            <p className="mt-2 text-[15px] leading-relaxed text-gray-500">Close this page. Keep scrolling listings. Pay ₦50,000 or more a night, plus a caution fee, and hope the room looks like the photos.</p>
                         </div>
-                        <div className="rounded-xl border-2 bg-white px-5 py-6 lg:px-7 lg:py-8" style={{ borderColor: G }}>
-                            <p className={`${D} text-[1.3rem]`} style={{ color: G }}>Option 2</p>
-                            <p className="mt-2 text-[1.05rem] leading-[1.6] text-[#222]">Pick your dates now. A clean, private room from {FROM} a night, no caution fee, a caretaker to call, and a promise if you are not happy.</p>
+                        <div className="rounded-2xl border-2 bg-white p-6" style={{ borderColor: G }}>
+                            <p className="text-[11px] font-bold uppercase tracking-widest" style={{ color: G }}>Option 2</p>
+                            <p className="mt-2 text-[15px] leading-relaxed text-gray-800">Pick your dates now. A clean, private room from {FROM} a night, no caution fee, a caretaker to call, and the move-or-refund promise.</p>
                         </div>
                     </div>
                     <Cta label={cta} sub={ctaSub} />
-                </div>
-            </section>
+                </section>
+            </main>
 
-            <footer className="bg-[#111] py-8 text-center">
-                <p className="text-[0.85rem] text-white/60">&copy; {new Date().getFullYear()} 9jaRooms · Budget-friendly rooms in Abuja</p>
-                <p className="mx-auto mt-4 max-w-[60ch] px-5 text-[0.78rem] text-white/40">Prices are per night and can change. Rooms are held only once paid for. This site is not part of, or endorsed by, Facebook or Meta.</p>
+            <footer className="py-8 text-center" style={{ background: INK }}>
+                <p className="inline-flex items-center gap-1 text-[13px] text-white/60"><MapPin size={13} /> 9jaRooms · Budget-friendly rooms in Abuja</p>
+                <p className="mx-auto mt-3 max-w-[60ch] px-5 text-[12px] text-white/35">Prices are per night and can change. Rooms are held only once paid for. This site is not part of, or endorsed by, Facebook or Meta.</p>
             </footer>
 
             {/* sticky button on phones */}
-            <div className="fixed inset-x-0 bottom-0 z-40 border-t border-black/10 bg-white/95 px-3 py-2.5 backdrop-blur sm:hidden">
-                <a href="#rooms" className={`${D} block rounded-lg py-3.5 text-center text-[1.05rem] tracking-wide text-white`} style={{ background: G }}>See the rooms · from {FROM}</a>
+            <div className="fixed inset-x-0 bottom-0 z-40 border-t border-black/[0.06] bg-white/95 px-3 py-2.5 backdrop-blur-md sm:hidden">
+                <a href="#rooms" className="btn-press block rounded-xl py-3.5 text-center text-[15px] font-bold text-white" style={{ background: G }}>See the rooms · from {FROM}</a>
             </div>
         </div>
     );
