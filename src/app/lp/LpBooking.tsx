@@ -6,6 +6,7 @@ import { addDays, format } from 'date-fns';
 import BookingCalendar from '@/components/BookingCalendar';
 import { CALENDAR_DAYS, phoneDigits, emailSuggestion } from '@/lib/booking/limits';
 import { paystackFee, withFee } from '@/lib/booking/paystack-fee';
+import { trackLead } from '@/lib/meta-pixel';
 
 // Booking on the sales page itself (owner, 18 Dec 2026): DATES FIRST. The guest picks the dates,
 // the page shows every website room that is free for all of those nights (each kind of room is
@@ -27,7 +28,12 @@ export type LpRoom = {
     kind: string;           // "Private studio. Your own kitchenette and bathroom."
     includes: string[];
     units: string[][];      // for each room of this kind, the nights it is taken (no room names)
+    ask?: boolean;          // not a website room: never sold online, the guest asks for it on WhatsApp
 };
+
+// mode (the /stay split test, 20 Dec 2026): 'book' = pay here (the default, /lp and /stay/book);
+// 'whatsapp' = the same dates and rooms, but the guest sends the room and dates to the team on
+// WhatsApp instead of paying (/stay). `page` names the page in the message and in Meta's Lead event.
 
 type Result = { available: boolean; freeRooms: number; total: number | null; reason?: string; propertyId?: string; roomTypeId?: string };
 type Search = { results?: Record<string, Result>; online?: boolean; error?: string };
@@ -105,7 +111,7 @@ export function thumb(src: string, width = 420) {
     return src.includes('/storage/v1/object/public/') ? `${src.replace('/storage/v1/object/public/', '/storage/v1/render/image/public/')}?width=${width}&quality=70` : src;
 }
 
-export default function LpBooking({ rooms, whatsapp, accent, accentDark, today, online }: { rooms: LpRoom[]; whatsapp: string; accent: string; accentDark: string; today: string; online: boolean }) {
+export default function LpBooking({ rooms, whatsapp, accent, accentDark, today, online, mode = 'book', page = 'lp', refCode }: { rooms: LpRoom[]; whatsapp: string; accent: string; accentDark: string; today: string; online: boolean; mode?: 'book' | 'whatsapp'; page?: string; refCode?: string }) {
     const [checkIn, setCheckIn] = useState<Date | null>(null);
     const [checkOut, setCheckOut] = useState<Date | null>(null);
     const [search, setSearch] = useState<Search | null>(null);
@@ -177,27 +183,33 @@ export default function LpBooking({ rooms, whatsapp, accent, accentDark, today, 
         if (!stayKey || !checkIn) return null;
         if (confirmed) return confirmed;
         if (found?.error) return null;
-        return Object.fromEntries(rooms.map(r => { const n = freeUnits(r, checkIn, nights); return [r.slug, { available: n > 0, freeRooms: n, total: n > 0 ? nights * r.price : null }]; }));
+        return Object.fromEntries(rooms.filter(r => !r.ask).map(r => { const n = freeUnits(r, checkIn, nights); return [r.slug, { available: n > 0, freeRooms: n, total: n > 0 ? nights * r.price : null }]; }));
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [stayKey, confirmed, found?.error, rooms]);
-    const isFree = (r: LpRoom) => !!shownResults?.[r.slug]?.available;
-    const freeCount = shownResults ? rooms.filter(isFree).length : 0;
-    // free rooms first, in the page's order (studios first)
-    const shown = shownResults ? [...rooms.filter(isFree), ...rooms.filter(r => !isFree(r))] : rooms;
+    const isFree = (r: LpRoom) => !r.ask && !!shownResults?.[r.slug]?.available;
+    const online_ = rooms.filter(r => !r.ask);
+    const freeCount = shownResults ? online_.filter(isFree).length : 0;
+    // free rooms first, then the rooms we check on WhatsApp, then the ones that are taken (page order inside each)
+    const shown = shownResults ? [...rooms.filter(isFree), ...rooms.filter(r => r.ask), ...online_.filter(r => !isFree(r))] : rooms;
 
     const room = rooms.find(r => r.slug === slug) || null;
     const picked = room ? shownResults?.[room.slug] : null;
     const sure = room ? confirmed?.[room.slug] : null;          // the server's word on the picked room
     const total = newTotal?.key === pickKey ? newTotal.total : picked?.total ?? (room ? nights * room.price : 0);
-    const payOnline = found?.online ?? online;
+    const payOnline = mode === 'book' && (found?.online ?? online);
     const phoneOk = !!phoneDigits(phone);
     const emailOk = EMAIL.test(email.trim());
     const emailFix = email ? emailSuggestion(email) : null;
     const canPay = payOnline && !!sure?.available && !!sure.propertyId && !!sure.roomTypeId && name.trim().length >= 2 && phoneOk && emailOk && !busy;
     const stayText = checkIn && checkOut ? `${format(checkIn, 'EEE d MMM')} to ${format(checkOut, 'EEE d MMM')}` : '';
     const nightsText = `${nights} night${nights === 1 ? '' : 's'}`;
-    const waAsk = waLink(whatsapp, `Hi 9jaRooms, I have a question about your rooms${stayText ? ` for ${stayText}` : ''}.`);
-    const waFor = (r: LpRoom) => waLink(whatsapp, `Hi 9jaRooms, I want to book the ${r.title} (${naira(r.price)} a night)${stayText ? `, ${stayText}, ${nightsText}` : ''}.`);
+    const ref = refCode ? ` (Ref: ${refCode})` : '';
+    const waAsk = waLink(whatsapp, `Hi 9jaRooms, I have a question about your rooms${stayText ? ` for ${stayText}` : ''}.${ref}`);
+    // the team gets the room, the dates and how long, already typed in (owner, 20 Dec 2026)
+    const waFor = (r: LpRoom) => waLink(whatsapp, stayText
+        ? `Hi 9jaRooms, I am looking for the ${r.title} (${naira(r.price)} a night) from ${stayText}, ${nightsText}. Is it free?${ref}`
+        : `Hi 9jaRooms, I am looking for the ${r.title} (${naira(r.price)} a night). Which dates are free?${ref}`);
+    const lead = (r: LpRoom) => trackLead({ content_name: r.title, page, nights: nights || undefined, value: nights ? nights * r.price : undefined });
 
     const setDates = (a: Date, b: Date) => { setCheckIn(a); setCheckOut(b); setSlug(''); setError(''); setNewTotal(null); };
     // phones: the rooms are below the calendar, so bring them into view once the dates are in
@@ -254,7 +266,7 @@ export default function LpBooking({ rooms, whatsapp, accent, accentDark, today, 
                         availability={fullNights} rooms={allUnits} onDateSelect={setDates} />
                 </div>
                 <p className="mt-4 border-t border-[#eee] pt-4 text-center text-[0.95rem] text-[#555]">
-                    Have a question first? <a href={waAsk} target="_blank" rel="noopener noreferrer" className="font-bold underline" style={{ color: accent }}>Chat with us on WhatsApp</a>
+                    Have a question first? <a href={waAsk} target="_blank" rel="noopener noreferrer" onClick={() => trackLead({ content_name: 'Question', page })} className="font-bold underline" style={{ color: accent }}>Chat with us on WhatsApp</a>
                 </p>
             </div>
 
@@ -264,14 +276,14 @@ export default function LpBooking({ rooms, whatsapp, accent, accentDark, today, 
                 <p className="mt-1.5 text-[0.95rem] text-[#555]">
                     {!stayKey ? 'Pick your dates first. We check every room and show you the ones that are free.'
                         : found?.error ? ''
-                            : freeCount > 0 ? `${freeCount} of our ${rooms.length} room types ${freeCount === 1 ? 'is' : 'are'} free for your ${nightsText}.`
-                                : 'No room is free for those exact dates. Here are the closest dates for each room.'}
+                            : freeCount > 0 ? `${freeCount} of our ${online_.length} room types ${freeCount === 1 ? 'is' : 'are'} free for your ${nightsText}.${online_.length < rooms.length ? ' We check the others for you on WhatsApp.' : ''}`
+                                : online_.length ? 'No room is free online for those exact dates. Here are the closest dates for each room.' : ''}
                 </p>
 
                 {found?.error && (
                     <div className="mt-4 rounded-lg bg-red-50 px-3.5 py-3 text-[0.98rem] text-red-700">
                         <p>{found.error}</p>
-                        <a href={waAsk} target="_blank" rel="noopener noreferrer" className="mt-1 block font-bold underline">Ask us on WhatsApp</a>
+                        <a href={waAsk} target="_blank" rel="noopener noreferrer" onClick={() => trackLead({ content_name: 'Question', page })} className="mt-1 block font-bold underline">Ask us on WhatsApp</a>
                     </div>
                 )}
 
@@ -280,7 +292,7 @@ export default function LpBooking({ rooms, whatsapp, accent, accentDark, today, 
                         const res = shownResults?.[r.slug];
                         const ok = !!res?.available;
                         const on = r.slug === slug && ok;
-                        const gone = !!shownResults && !ok;
+                        const gone = !!shownResults && !ok && !r.ask;
                         const next = gone && checkIn ? nearest(r, checkIn, nights) : null;
                         const at = Math.max(0, r.photos.indexOf(r.image));
                         return (
@@ -305,9 +317,17 @@ export default function LpBooking({ rooms, whatsapp, accent, accentDark, today, 
                                             <button type="button" onClick={() => setViewing({ slug: r.slug, at })} className="text-[0.95rem] font-bold underline text-[#333]">See photos</button>
                                             {!shownResults && <button type="button" onClick={askDates} className="text-[0.95rem] font-bold underline" style={{ color: accent }}>Check my dates</button>}
                                         </div>
-                                        {ok && !on && (
+                                        {ok && !on && mode === 'book' && (
                                             <button type="button" onClick={() => { setSlug(r.slug); setError(''); setNewTotal(null); }} className={`${BTN} mt-3 py-3 text-[1rem] tracking-wide sm:max-w-[260px]`}
                                                 style={{ background: accent, boxShadow: `0 4px 0 ${accentDark}` }}>Book this room</button>
+                                        )}
+                                        {/* WhatsApp page: one tap sends the room and the dates to the team */}
+                                        {((ok && mode === 'whatsapp') || (r.ask && !!shownResults)) && (
+                                            <>
+                                                {r.ask && <p className="mt-2 text-[0.92rem] text-[#555]">We check these dates for you on WhatsApp.</p>}
+                                                <a href={waFor(r)} target="_blank" rel="noopener noreferrer" onClick={() => lead(r)} className={`${BTN} mt-3 py-3 text-[1rem] tracking-wide sm:max-w-[300px]`}
+                                                    style={{ background: accent, boxShadow: `0 4px 0 ${accentDark}` }}>{r.ask ? 'Ask for these dates' : 'Book on WhatsApp'}</a>
+                                            </>
                                         )}
                                         {gone && (
                                             <div className="mt-2">
@@ -361,7 +381,7 @@ export default function LpBooking({ rooms, whatsapp, accent, accentDark, today, 
                                             </div>
                                         ) : (
                                             <div className="mt-4">
-                                                <a href={waFor(r)} target="_blank" rel="noopener noreferrer" className={`${BTN} py-4 text-[1.1rem] tracking-wide`}
+                                                <a href={waFor(r)} target="_blank" rel="noopener noreferrer" onClick={() => lead(r)} className={`${BTN} py-4 text-[1.1rem] tracking-wide`}
                                                     style={{ background: accent, boxShadow: `0 5px 0 ${accentDark}` }}>Book these dates on WhatsApp</a>
                                                 <p className="mt-3 text-center text-[0.82rem] leading-snug text-[#777]">Your room and dates are already typed in. We send your payment link there.</p>
                                             </div>
@@ -374,7 +394,7 @@ export default function LpBooking({ rooms, whatsapp, accent, accentDark, today, 
                 </div>
 
                 {shownResults && freeCount === 0 && (
-                    <p className="mt-4 text-[0.98rem] text-[#555]">Need those exact dates? <a href={waAsk} target="_blank" rel="noopener noreferrer" className="font-bold underline" style={{ color: accent }}>Ask us on WhatsApp</a>. We may be able to split your stay between two rooms.</p>
+                    <p className="mt-4 text-[0.98rem] text-[#555]">Need those exact dates? <a href={waAsk} target="_blank" rel="noopener noreferrer" onClick={() => trackLead({ content_name: 'Question', page })} className="font-bold underline" style={{ color: accent }}>Ask us on WhatsApp</a>. We may be able to split your stay between two rooms.</p>
                 )}
             </div>
         </div>

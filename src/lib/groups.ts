@@ -75,12 +75,14 @@ const cleanArea = (a: string | null | undefined) => {
     return !v || v.toLowerCase() === 'abuja' ? 'Abuja' : v;
 };
 
-export async function loadGroups(): Promise<RoomGroup[]> {
+// allRooms: every room the business runs, not only the website rooms (the /stay ad page shows them all;
+// the ones that are not website rooms are asked for on WhatsApp, never sold online)
+export async function loadGroups(opts: { allRooms?: boolean } = {}): Promise<RoomGroup[]> {
     const supabase = createAdminClient();
     const preview = await loadPreview();
     const show = new Set(preview?.showProperties || []);
     // the pilot: only the rooms ticked as website rooms are sold here (none ticked yet = all)
-    const only = await websiteRoomIds(supabase);
+    const only = opts.allRooms ? null : await websiteRoomIds(supabase);
     const hide = new Set(preview?.hideTypes || []);
 
     const { data: props } = await supabase

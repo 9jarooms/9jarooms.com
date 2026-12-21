@@ -1,6 +1,7 @@
 'use client';
 
 import { Suspense, useEffect, useState } from 'react';
+import { trackPixel } from '@/lib/meta-pixel';
 import { useSearchParams } from 'next/navigation';
 import { CheckCircle, MapPin, Calendar, XCircle, Loader2, MessageCircle, Phone, Navigation, Copy, Check } from 'lucide-react';
 import Link from 'next/link';
@@ -88,6 +89,14 @@ function BookingConfirmContent() {
                 if (res.ok && result.status === 'success') {
                     setBooking(result.booking);
                     setStatus('success');
+                    // Meta Purchase, once per booking; the server sends the same event id (lib/meta-capi.ts)
+                    const b = result.booking;
+                    if (b?.id && b.total_amount != null) {
+                        const key = `px-purchase-${b.id}`;
+                        let sent = false;
+                        try { sent = !!localStorage.getItem(key); localStorage.setItem(key, '1'); } catch { /* ignore */ }
+                        if (!sent) trackPixel('Purchase', { value: Math.round(Number(b.total_amount)), currency: 'NGN', num_items: Number(b.nights) || 1 }, `purchase-${b.id}`);
+                    }
                 } else if (res.ok && result.status === 'refund_needed') {
                     setStatus('refund');
                 } else if (res.ok && result.status === 'pending') {

@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { browserOf } from '@/lib/meta-capi';
 import { createAdminClient, createSessionClient } from '@/lib/supabase/server';
 import { initializePayment, generateReference } from '@/lib/paystack';
 import { withFee, paystackFee } from '@/lib/booking/paystack-fee';
@@ -201,6 +202,13 @@ async function transferHoldResponse(supabase: AdminClient, bookingId: string, ex
 }
 
 const shiftDate = (iso: string, days: number) => { const [y, m, d] = iso.split('-').map(Number); return new Date(Date.UTC(y, m - 1, d + days)).toISOString().slice(0, 10); };
+
+// Meta's own browser cookies + the page the guest booked from (sent with the payment, read back when
+// Paystack confirms it: see sendPurchase in lib/meta-capi.ts)
+function metaOf(request: NextRequest) {
+    const ref = request.headers.get('referer') || '';
+    return { ...browserOf(request), url: /^https:\/\/(www\.)?9jarooms\.com\//.test(ref) ? ref.split('?')[0].slice(0, 300) : null };
+}
 
 const rateLimitStore = new Map<string, { count: number, resetAt: number }>();
 
@@ -789,6 +797,7 @@ export async function POST(request: NextRequest) {
                             room_name: option.label,
                             guest_name: guestName,
                             whatsapp_user_phone: whatsappUserPhone,
+                            ...(isInternalBooking ? {} : { meta: metaOf(request) }),
                         },
                     });
 
@@ -1082,6 +1091,8 @@ export async function POST(request: NextRequest) {
                         room_name: room.name,
                         guest_name: guestName,
                         whatsapp_user_phone: whatsappUserPhone, // Pass sender phone for confirmation
+                        // the guest's browser, for Meta's server copy of the Purchase (lib/meta-capi.ts)
+                        ...(isInternalBooking ? {} : { meta: metaOf(request) }),
                     },
                 });
 

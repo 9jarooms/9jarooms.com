@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { sendPurchase } from '@/lib/meta-capi';
 import { createAdminClient } from '@/lib/supabase/server';
 import { verifyPayment } from '@/lib/paystack';
 import { confirmPaidBooking, notifyTeamNewBooking, notifyGuestBookingConfirmed, alertRefundNeeded, alertGuestEmailNotSent } from '@/lib/booking/payment-confirmed';
@@ -111,6 +112,7 @@ export async function GET(request: NextRequest) {
                 notifyGuestBookingConfirmed(confirmed, supabase),
                 notifyCaretakersPaid(supabase, confirmed.id),
                 pushBooking(supabase, confirmed.id),
+                sendPurchase(confirmed, verification.data.metadata).catch(() => null),
             ]);
             console.log(`[Verify] ${reference} confirmed · team email: ${team.sent ? 'sent' : team.reason} · guest email: ${guest.sent ? 'sent' : guest.reason}`);
             await alertGuestEmailNotSent(supabase, confirmed, guest);

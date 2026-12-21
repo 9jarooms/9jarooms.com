@@ -5,6 +5,7 @@ import { confirmPaidBooking, notifyTeamNewBooking, notifyGuestBookingConfirmed, 
 import { notifyCaretakersPaid } from '@/lib/booking/notify-caretakers';
 import { inngest } from '@/lib/inngest/client';
 import { pushBooking } from '@/lib/push';
+import { sendPurchase } from '@/lib/meta-capi';
 
 // Paystack webhook: https://www.9jarooms.com/api/webhooks/paystack
 // Signature-checked with the secret key. On charge.success the booking is
@@ -51,6 +52,8 @@ export async function POST(request: NextRequest) {
                 notifyGuestBookingConfirmed(booking, supabase).catch(e => ({ sent: false, reason: e?.message } as any)),
                 notifyCaretakersPaid(supabase, booking.id).catch(() => null),
                 pushBooking(supabase, booking.id),
+                // Meta's server copy of the Purchase (no-op until META_CAPI_TOKEN is set)
+                sendPurchase(booking, metadata).catch(() => null),
             ]);
             console.log(`[Paystack] ${reference} confirmed · team email: ${team.sent ? 'sent' : team.reason} · guest email: ${guest.sent ? 'sent' : guest.reason}`);
             await alertGuestEmailNotSent(supabase, booking, guest);
