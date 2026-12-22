@@ -181,6 +181,7 @@ export default async function StayPage({ mode, site = false, only, tag }: { mode
         book
             ? ['How do I pay?', 'Pick your dates on this page, choose a room that is free, enter your name and WhatsApp number, and pay by card or bank transfer through Paystack. Paystack’s fee is shown before you pay.' + (only === 'web' ? '' : ' Some rooms are booked on WhatsApp instead: those say so.')]
             : ['How do I pay?', 'Tap “Book on WhatsApp” on the room you like and pick your dates. Your message is typed in for you, so you just press send. We confirm the room is free and send you a payment link. The room is yours once you pay.'],
+        ...(book ? [['Can I book a room for today?', 'Not online. Online booking starts from tomorrow. If you need a room today, message us on WhatsApp and we will check which rooms are free.'] as [string, string]] : []),
         ['Does picking dates hold the room for me?', 'No. A room is held only when it is paid for. If two people want the same dates, the first to pay gets it.'],
         ['Can I stay for a few weeks or a month?', 'Yes. Message us on WhatsApp and we will give you the price for a long stay.'],
         ['I would rather talk to someone first.', 'No problem. Tap any WhatsApp link on this page and ask us anything.'],

@@ -334,9 +334,13 @@ export default function LpBooking({ rooms, whatsapp, accent, accentDark, today, 
                 <Step n={1} accent={accent} d={d}>When are you staying?</Step>
                 <p className="mt-1.5 text-[0.92rem] text-[#666]">Tap the day you arrive, then the day you leave.</p>
                 <div className="mt-4">
-                    <BookingCalendar maxDaysAhead={CALENDAR_DAYS} selectedCheckIn={checkIn} selectedCheckOut={checkOut}
+                    <BookingCalendar fromTomorrow maxDaysAhead={CALENDAR_DAYS} selectedCheckIn={checkIn} selectedCheckOut={checkOut}
                         availability={fullNights} rooms={allUnits} onDateSelect={setDates} />
                 </div>
+                {/* no same-day bookings online (owner, 22 Dec 2026): today goes to WhatsApp */}
+                <p className="mt-3 rounded-lg bg-[#f6f6f4] px-3 py-2.5 text-center text-[0.9rem] leading-snug text-[#444]">
+                    Online booking starts from tomorrow. Need a room today? <a href={waLink(whatsapp, `Hi 9jaRooms, I need a room for today. Which rooms are free?${ref}`)} target="_blank" rel="noopener noreferrer" onClick={() => trackLead({ content_name: 'Room for today', page })} className="font-bold underline" style={{ color: accent }}>Message us on WhatsApp</a>
+                </p>
                 <p className="mt-4 border-t border-[#eee] pt-4 text-center text-[0.95rem] text-[#555]">
                     Have a question first? <a href={waAsk} target="_blank" rel="noopener noreferrer" onClick={() => trackLead({ content_name: 'Question', page })} className="font-bold underline" style={{ color: accent }}>Chat with us on WhatsApp</a>
                 </p>

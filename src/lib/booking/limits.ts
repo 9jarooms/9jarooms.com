@@ -7,6 +7,10 @@ export const STAFF_MAX_NIGHTS = 365;     // staff can enter up to a year
 export const CALENDAR_DAYS = 120;        // how far ahead the public calendars read
 export const MAX_RANGE_NIGHTS = 400;     // the most any public availability request may span
 
+// Website guests book from TOMORROW (owner, 22 Dec 2026). Someone who needs a room today is sent to
+// WhatsApp, where the team checks which rooms are really free. "Today" is always the Lagos date.
+export const SAME_DAY_MESSAGE = 'We do not take same-day bookings online. For a room today, message us on WhatsApp and we will check what is free.';
+
 // The version of the booking terms a guest agrees to when they pay; bump it when the text changes.
 export const TERMS_VERSION = '2026-12-14';
 

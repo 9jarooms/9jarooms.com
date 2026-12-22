@@ -117,9 +117,13 @@ export default function PropertyDetailClient({ property, rooms, availability, un
     // a new price the server gave for one exact choice (room + dates); any other choice ignores it
     const [newPrice, setNewPrice] = useState<{ key: string; total: number } | null>(null);
 
+    // the extend page sends a guest who is already in the house here with ext=1: they may start today
+    const [staying, setStaying] = useState(false);
+
     // A caretaker's shared link carries the dates: /property/<id>?in=YYYY-MM-DD&out=YYYY-MM-DD
     useEffect(() => {
         const q = new URLSearchParams(window.location.search);
+        if (q.get('ext') === '1') setStaying(true);
         const inStr = q.get('in');
         const outStr = q.get('out');
         if (!inStr || !outStr || !/^\d{4}-\d{2}-\d{2}$/.test(inStr) || !/^\d{4}-\d{2}-\d{2}$/.test(outStr)) return;
@@ -326,12 +330,12 @@ export default function PropertyDetailClient({ property, rooms, availability, un
         if (!quoteKey) return;   // nothing to quote; quoteReady and payTotal ignore an old quote
         const [type, ci, co] = quoteKey.split('|');
         let gone = false;
-        fetch(`/api/quote?type=${type}&in=${ci}&out=${co}`)
+        fetch(`/api/quote?type=${type}&in=${ci}&out=${co}${staying ? '&ext=1' : ''}`)
             .then(r => (r.ok ? r.json() : null))
             .then(q => { if (!gone) { setQuote(q && typeof q.total === 'number' ? q : q && q.available === false ? { available: false, total: 0, message: q.message } : null); setQuoteFor(quoteKey); } })
             .catch(() => { if (!gone) { setQuote(null); setQuoteFor(quoteKey); } });
         return () => { gone = true; };
-    }, [quoteKey]);
+    }, [quoteKey, staying]);
     const quoteReady = !quoteKey || quoteFor === quoteKey;
     const choiceKey = `${selectedRoom?.id}|${selectedOptionKey}|${selectedDuplex}|${checkIn?.getTime()}|${checkOut?.getTime()}`;
 
@@ -751,6 +755,7 @@ export default function PropertyDetailClient({ property, rooms, availability, un
                                 <>
                                     <p className="text-sm text-gray-500 mb-3">Book a single room, or take the whole apartment.</p>
                                     <BookingCalendar
+                                        fromTomorrow={!staying}
                                         maxDaysAhead={CALENDAR_DAYS}
                                         availability={apartmentCalendarAvailability}
                                         onDateSelect={handleDateSelect}
@@ -810,6 +815,7 @@ export default function PropertyDetailClient({ property, rooms, availability, un
                                 </>
                             ) : selectedDuplex ? (
                                 <BookingCalendar
+                                    fromTomorrow={!staying}
                                     maxDaysAhead={CALENDAR_DAYS}
                                     availability={duplexCalendarAvailability}
                                     onDateSelect={handleDateSelect}
@@ -819,6 +825,7 @@ export default function PropertyDetailClient({ property, rooms, availability, un
                                 />
                             ) : selectedRoom ? (
                                 <BookingCalendar
+                                    fromTomorrow={!staying}
                                     maxDaysAhead={CALENDAR_DAYS}
                                     availability={roomAvailability}
                                     rooms={typeRoomNights[selectedRoom.id]}
@@ -831,6 +838,16 @@ export default function PropertyDetailClient({ property, rooms, availability, un
                                 <div className="text-center py-8 text-gray-400 text-sm">
                                     Select a room or duplex to view availability
                                 </div>
+                            )}
+
+                            {/* no same-day bookings online (owner, 22 Dec 2026): today goes to WhatsApp */}
+                            {!staying && (
+                                <p className="mt-3 rounded-xl bg-gray-50 px-3 py-2.5 text-[13px] leading-snug text-gray-600">
+                                    Online booking starts from tomorrow. Need a room today?{' '}
+                                    {waNumber
+                                        ? <a href={`https://wa.me/${waNumber}?text=${encodeURIComponent('Hi 9jaRooms, I need a room for today. Which rooms are free?')}`} target="_blank" rel="noopener noreferrer" className="font-semibold text-green-700 underline">Message us on WhatsApp</a>
+                                        : 'Message us on WhatsApp.'}
+                                </p>
                             )}
 
                             {/* Discount Nudge */}

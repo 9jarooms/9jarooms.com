@@ -166,7 +166,7 @@ export async function quoteExtension(db: Db, stay: Stay, nights: number): Promis
         const q = await quoteRoomType(db as never, typeId, checkIn, checkOut, web);
         if (!q?.available || !q.live) continue;
         const { data: t } = await db.from('room_types').select('name').eq('id', typeId).maybeSingle();
-        others.push({ roomTypeId: typeId, name: String(t?.name || 'Room'), total: q.total, nights: q.nights, link: bookingLink(stay.property_id, typeId, checkIn, checkOut) });
+        others.push({ roomTypeId: typeId, name: String(t?.name || 'Room'), total: q.total, nights: q.nights, link: `${bookingLink(stay.property_id, typeId, checkIn, checkOut)}&ext=1` });
     }
     others.sort((a, b) => a.total - b.total);
     return { sameRoom: false, nights, checkIn, checkOut, freeNights, others, searchLink: `${siteUrl()}/rooms?in=${checkIn}&out=${checkOut}` };

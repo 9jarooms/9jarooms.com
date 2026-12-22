@@ -3,7 +3,7 @@ import { unstable_cache } from 'next/cache';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { quoteRoomType, type StayQuote } from '@/lib/booking/quote';
 import { websiteRoomIds } from '@/lib/booking/website-rooms';
-import { checkStayDates, ONLINE_MAX_NIGHTS, CALENDAR_DAYS, addDays } from '@/lib/booking/limits';
+import { checkStayDates, ONLINE_MAX_NIGHTS, CALENDAR_DAYS, addDays, SAME_DAY_MESSAGE } from '@/lib/booking/limits';
 import { lagosToday, overstayRooms } from '@/lib/booking/hold';
 import { isBlockedSlot } from '@/lib/booking/room-types';
 import { readAllIn } from '@/lib/supabase/read-all';
@@ -32,6 +32,7 @@ export function readSearchDates(checkIn?: string | null, checkOut?: string | nul
     if ('error' in r) return r;
     const today = lagosToday();
     if (checkIn! < today) return { error: 'Check-in cannot be in the past.' };
+    if (checkIn === today) return { error: SAME_DAY_MESSAGE };   // the website books from tomorrow (owner, 22 Dec 2026)
     if (checkOut! > addDays(today, CALENDAR_DAYS)) return { error: `You can book up to ${CALENDAR_DAYS} days ahead.` };
     return { checkIn: checkIn!, checkOut: checkOut!, nights: r.nights };
 }
@@ -132,7 +133,7 @@ async function nearestNow(groups: RoomGroup[], checkIn: string, nights: number):
         // a day later, then a day earlier, then two days later... the first stay that fits wins
         for (let k = 1; k <= 60 && !out[g.slug]; k++) {
             for (const start of [addDays(checkIn, k), addDays(checkIn, -k)]) {
-                if (start < today || addDays(start, nights) > until) continue;
+                if (start <= today || addDays(start, nights) > until) continue;   // never today: online stays start tomorrow
                 if (freeFor(g, start)) { out[g.slug] = { checkIn: start, checkOut: addDays(start, nights) }; break; }
             }
         }

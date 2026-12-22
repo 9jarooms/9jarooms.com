@@ -2,7 +2,8 @@ import { NextRequest, NextResponse } from 'next/server';
 import { createAdminClient } from '@/lib/supabase/server';
 import { loadGroups } from '@/lib/groups';
 import { quoteRoomType, onlineBookingOpen, type StayQuote } from '@/lib/booking/quote';
-import { checkStayDates, ONLINE_MAX_NIGHTS, MAX_RANGE_NIGHTS } from '@/lib/booking/limits';
+import { checkStayDates, ONLINE_MAX_NIGHTS, MAX_RANGE_NIGHTS, SAME_DAY_MESSAGE } from '@/lib/booking/limits';
+import { lagosToday } from '@/lib/booking/hold';
 
 // GET /api/quote?group=<slug>&in=YYYY-MM-DD&out=YYYY-MM-DD   (a room group: finds the building with a free room)
 // GET /api/quote?type=<room type id>&in=...&out=...          (one building's room type)
@@ -31,6 +32,9 @@ export async function GET(request: NextRequest) {
     const supabase = createAdminClient();
     const online = await onlineBookingOpen(supabase);
     if (range.nights > ONLINE_MAX_NIGHTS) return NextResponse.json({ available: false, reason: 'long', message: LONG, online });
+    // the website books from tomorrow (owner, 22 Dec 2026). ext=1 is the extend page handing a guest who is
+    // already in the house to another room: the booking API still checks that they really are staying on.
+    if (checkIn === lagosToday() && q.get('ext') !== '1') return NextResponse.json({ available: false, reason: 'same_day', message: SAME_DAY_MESSAGE, online });
 
     try {
         const typeId = q.get('type');

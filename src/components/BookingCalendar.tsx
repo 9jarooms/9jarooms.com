@@ -32,6 +32,8 @@ interface CalendarProps {
     rooms?: string[][];
     // just the month and its days: the page around it says what was picked
     bare?: boolean;
+    // online bookings start tomorrow (owner, 22 Dec 2026): today, by the Lagos date, cannot be picked
+    fromTomorrow?: boolean;
 }
 
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -45,6 +47,7 @@ export default function BookingCalendar({
     maxDaysAhead,
     rooms,
     bare = false,
+    fromTomorrow = false,
 }: CalendarProps) {
     const [currentMonth, setCurrentMonth] = useState(new Date());
     const [checkIn, setCheckIn] = useState<Date | null>(externalCheckIn || null);
@@ -128,8 +131,13 @@ export default function BookingCalendar({
         return thisBooked && prevAvailable;
     };
 
+    // today in Lagos, as a day on this calendar (a guest abroad can be on another date)
+    const lagosDay = useMemo(() => {
+        const [y, m, d] = new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Lagos' }).format(new Date()).split('-').map(Number);
+        return new Date(y, m - 1, d);
+    }, []);
     const isDatePast = (date: Date): boolean => {
-        return isBefore(date, today);
+        return isBefore(date, today) || (fromTomorrow && !isAfter(date, lagosDay));
     };
 
     // Find the next unavailable date that would block checkout selection
@@ -313,6 +321,7 @@ export default function BookingCalendar({
                     const isButtonDisabled = disabled && !(booked && checkoutDay);
 
                     let title = format(day, 'MMM d, yyyy');
+                    if (fromTomorrow && isSameDay(day, lagosDay)) title = 'Online booking starts from tomorrow. For today, message us on WhatsApp.';
                     if (booked && checkoutDay && !disabled) {
                         title = 'Available for check-in (same-day transition)';
                     } else if (booked) {

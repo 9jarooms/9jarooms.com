@@ -13,7 +13,6 @@ import {
     addMonths,
     subMonths,
     getDay,
-    startOfDay,
     parseISO,
 } from 'date-fns';
 import { ChevronLeft, ChevronRight, Calendar as CalendarIcon } from 'lucide-react';
@@ -52,15 +51,18 @@ export default function SearchDatePicker({ checkIn: initialCheckIn, checkOut: in
         return () => document.removeEventListener('mousedown', handleClickOutside);
     }, []);
 
-    const today = startOfDay(new Date());
+    // online stays start tomorrow (owner, 22 Dec 2026): the last day that cannot be picked is today in Lagos
+    const [ly, lm, ld] = new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Lagos' }).format(new Date()).split('-').map(Number);
+    const lagosDay = new Date(ly, lm - 1, ld);
+    const today = lagosDay;
     const monthStart = startOfMonth(currentMonth);
     const monthEnd = endOfMonth(currentMonth);
     const days = eachDayOfInterval({ start: monthStart, end: monthEnd });
     const startPadding = getDay(monthStart);
 
     const handleDateClick = (date: Date) => {
-        // Prevent past dates
-        if (isBefore(date, today)) return;
+        // Prevent past dates, and today
+        if (!isAfter(date, today)) return;
 
         let newCheckIn = checkInDate;
         let newCheckOut = checkOutDate;
@@ -107,7 +109,7 @@ export default function SearchDatePicker({ checkIn: initialCheckIn, checkOut: in
 
         if (!isSameMonth(date, currentMonth)) return 'h-9 w-9 invisible'; // Hide non-month days? Or just grey
 
-        if (isBefore(date, today)) {
+        if (!isAfter(date, today)) {
             classes.push('text-gray-300 cursor-not-allowed');
             return classes.join(' ');
         }

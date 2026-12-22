@@ -218,9 +218,13 @@ export default function GroupClient({ group, others, fullNights, roomNights, con
                         <p className="text-[17px] font-semibold text-gray-900">Choose your dates</p>
                         <p className="mt-0.5 text-[13px] text-gray-500">{online ? 'Book online and get your confirmation straight away.' : 'Pick your dates, then book with our team in minutes.'}</p>
                         <div className="mt-4">
-                            <BookingCalendar availability={calendar} rooms={roomNights} selectedCheckIn={checkIn} selectedCheckOut={checkOut} maxDaysAhead={CALENDAR_DAYS}
+                            <BookingCalendar fromTomorrow availability={calendar} rooms={roomNights} selectedCheckIn={checkIn} selectedCheckOut={checkOut} maxDaysAhead={CALENDAR_DAYS}
                                 onDateSelect={(a, b) => { setCheckIn(a); setCheckOut(b); }} />
                         </div>
+                        {/* no same-day bookings online (owner, 22 Dec 2026): today goes to WhatsApp */}
+                        <p className="mt-3 rounded-xl bg-gray-50 px-3 py-2.5 text-[13px] leading-snug text-gray-600">
+                            Online booking starts from tomorrow. Need a room today? <a href={waLink(contactWhatsapp, `Hi 9jaRooms, I need a room for today. Is the ${group.title} free, or another room?`)} target="_blank" rel="noopener noreferrer" className="font-semibold text-green-700 underline">Message us on WhatsApp</a>
+                        </p>
 
                         {nights > 0 && (
                             <div className="mt-4 rounded-xl bg-gray-50 p-4 text-[14.5px]">

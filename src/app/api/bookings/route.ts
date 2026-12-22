@@ -11,7 +11,7 @@ import { claimDates, releaseClaim, reclaim, holdExpiry, stayDates, lagosToday, o
 import { notifyCaretakersHold } from '@/lib/booking/notify-caretakers';
 import { pushBooking, pushToAdmins, pushToUser } from '@/lib/push';
 import { audit, checkTransferReference } from '@/lib/booking/crm-ops';
-import { checkStayDates, phoneDigits, ONLINE_MAX_NIGHTS, STAFF_MAX_NIGHTS, TERMS_VERSION } from '@/lib/booking/limits';
+import { checkStayDates, phoneDigits, ONLINE_MAX_NIGHTS, STAFF_MAX_NIGHTS, TERMS_VERSION, SAME_DAY_MESSAGE } from '@/lib/booking/limits';
 import { applyDiscount, onlineBookingOpen } from '@/lib/booking/quote';
 import { findLink, recordLinkUse, LINK_COOKIE, type BookingLink } from '@/lib/booking/booking-links';
 
@@ -345,14 +345,20 @@ export async function POST(request: NextRequest) {
             : await findLink(supabase, body.linkCode) || await findLink(supabase, request.cookies.get(LINK_COOKIE)?.value);
         // a guest staying on (their room was taken, so the extend page sent them here) is an extension:
         // nobody earns commission on it (owner, 18 Dec 2026)
-        if (link && guestPhone) {
+        // (the same test lets them start today: the website takes no other same-day booking, see below)
+        const firstDay = lagosToday();
+        // a staff link made for exactly this stay: the staff member has checked the room themselves
+        const linkForStay = !!link && link.checkIn === checkIn;
+        let stayingOn = false;
+        if (!isInternalBooking && guestPhone && (link || checkIn === firstDay)) {
             const p10 = guestPhone.replace(/\D/g, '').slice(-10);
             if (p10.length === 10) {
                 const { data: staying } = await supabase.from('bookings').select('guest_phone')
                     .in('status', ['confirmed', 'paid', 'checked_in', 'completed']).eq('check_out', checkIn).limit(500);
-                if ((staying || []).some(b => String(b.guest_phone || '').replace(/\D/g, '').slice(-10) === p10)) link = null;
+                stayingOn = (staying || []).some(b => String(b.guest_phone || '').replace(/\D/g, '').slice(-10) === p10);
             }
         }
+        if (stayingOn) link = null;
         // WEBSITE ROOMS (pilot, 14 Dec): ticked rooms are sold only on the website. Staff get the guest's
         // booking link instead; an admin may still book one (moving a guest, a real exception), and a
         // maintenance block is never a sale.
@@ -392,6 +398,10 @@ export async function POST(request: NextRequest) {
             // WhatsApp is how a guest gets their address when email fails (audit A1-01, B3-03)
             if (!phoneDigits(guestPhone)) return NextResponse.json({ error: 'Enter your WhatsApp number, so we can send you the address.' }, { status: 400 });
             if (checkIn < lagosToday()) return NextResponse.json({ error: 'Check-in date is in the past' }, { status: 400 });
+            // NO SAME-DAY BOOKINGS ON THE WEBSITE (owner, 22 Dec 2026): a guest who needs a room today goes to
+            // WhatsApp, where the team checks which rooms are really free. Two things may still start today:
+            // a staff booking link for exactly these dates, and a guest staying on from a stay that ends today.
+            if (checkIn === firstDay && !linkForStay && !stayingOn) return NextResponse.json({ error: SAME_DAY_MESSAGE, sameDay: true }, { status: 400 });
             if (checkIn > shiftDate(lagosToday(), 365)) return NextResponse.json({ error: 'Bookings open up to one year ahead.' }, { status: 400 });
 
             // the same guest trying again from the same connection (a failed card, the back button):
