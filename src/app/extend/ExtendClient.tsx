@@ -17,9 +17,15 @@ const addDays = (iso: string, n: number) => { const [y, m, d] = iso.split('-').m
 const intl = (p: string) => { const d = p.replace(/\D/g, ''); return d.startsWith('0') ? '234' + d.slice(1) : d; };
 
 async function call(body: Record<string, unknown>) {
-    const res = await fetch('/api/extend', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-    const data = await res.json().catch(() => ({}));
-    return { ok: res.ok, data };
+    try {
+        const res = await fetch('/api/extend', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+        const data = await res.json().catch(() => ({}));
+        return { ok: res.ok, data };
+    } catch {
+        // the signal dropped: say so, and give the button back
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        return { ok: false, data: { error: 'No connection. Please check your network and try again.' } as any };
+    }
 }
 
 export default function ExtendClient() {
@@ -41,6 +47,12 @@ export default function ExtendClient() {
     const [quoting, setQuoting] = useState(false);
     const [paying, setPaying] = useState(false);
     const seq = useRef(0);
+    // back from Paystack with the Back button: the phone shows this page as it was left, button still busy
+    useEffect(() => {
+        const back = (e: PageTransitionEvent) => { if (e.persisted) setPaying(false); };
+        window.addEventListener('pageshow', back);
+        return () => window.removeEventListener('pageshow', back);
+    }, []);
 
     const find = async (e: React.FormEvent) => {
         e.preventDefault();
@@ -186,8 +198,12 @@ export default function ExtendClient() {
                                     </>
                                 ) : (
                                     <>
-                                        <p className="mt-5 text-sm text-gray-700">None of the rooms in your building are free for those dates, but rooms in other buildings are.</p>
-                                        <a href={quote.searchLink} className="mt-3 flex w-full items-center justify-center rounded-xl bg-green-700 py-3 text-sm font-semibold text-white">See free rooms</a>
+                                        <p className="mt-5 text-sm text-gray-700">None of the rooms in your building are free for those dates.{' '}
+                                            {quote.searchLink ? 'You can look at our other buildings.' : 'For a room in another building from today, message us on WhatsApp and we will check what is free.'}</p>
+                                        {quote.searchLink
+                                            ? <a href={quote.searchLink} className="mt-3 flex w-full items-center justify-center rounded-xl bg-green-700 py-3 text-sm font-semibold text-white">See rooms in other buildings</a>
+                                            : <a href={`https://wa.me/2349111101012?text=${encodeURIComponent(`Hi 9jaRooms, I am staying with you (booking ${stay.reference}) and I need ${quote.nights} more night${quote.nights === 1 ? '' : 's'} from today. My room is taken. What is free?`)}`} target="_blank" rel="noopener noreferrer"
+                                                className="mt-3 flex w-full items-center justify-center gap-2 rounded-xl bg-green-700 py-3 text-sm font-semibold text-white"><MessageCircle className="h-4 w-4" />Message us on WhatsApp</a>}
                                     </>
                                 )}
                             </div>

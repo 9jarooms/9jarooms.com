@@ -169,7 +169,9 @@ export async function quoteExtension(db: Db, stay: Stay, nights: number): Promis
         others.push({ roomTypeId: typeId, name: String(t?.name || 'Room'), total: q.total, nights: q.nights, link: `${bookingLink(stay.property_id, typeId, checkIn, checkOut)}&ext=1` });
     }
     others.sort((a, b) => a.total - b.total);
-    return { sameRoom: false, nights, checkIn, checkOut, freeNights, others, searchLink: `${siteUrl()}/rooms?in=${checkIn}&out=${checkOut}` };
+    // the search page takes no stay that starts today, so on check-out day there is no link to give:
+    // the page sends the guest to WhatsApp instead (it used to send them to a "no same-day bookings" error)
+    return { sameRoom: false, nights, checkIn, checkOut, freeNights, others, searchLink: checkIn > lagosToday() ? `${siteUrl()}/rooms?in=${checkIn}&out=${checkOut}` : '' };
 }
 
 // Start paying for the extra nights: the extension booking is made and its nights held for the guest
@@ -198,6 +200,14 @@ export async function startExtension(db: Db, stay: Stay, nights: number, opts: {
                 const v = await verifyPayment(old.paystack_reference);
                 const r = await confirmPaidBooking(db as never, { reference: old.paystack_reference, amountKobo: v.data.amount, currency: v.data.currency, raw: v.data });
                 await announcePayment(db as never, r);
+                // paid is not always extended: money that came in after the room was taken (or after the try
+                // was cancelled) is flagged for a refund, and that try is over. Say so, and free the guest to
+                // try again; they used to be told "it went through" on every try, for ever (review 22 Dec).
+                const { data: after } = await db.from('bookings').select('status').eq('id', old.id).maybeSingle();
+                if (after && !LIVE.includes(after.status) && after.status !== 'completed') {
+                    await db.from('bookings').update({ client_request_id: null }).eq('id', old.id);
+                    return { ok: false, status: 409, error: 'Your earlier payment came in after those nights were no longer held, so it did not extend your stay. Our team has been told and will refund it. You can try again now, or message us on WhatsApp.' };
+                }
                 return { ok: false, status: 409, error: 'Your earlier payment for this extension went through. Refresh the page to see your new check-out date.' };
             }
             if (state === 'in_progress') return { ok: false, status: 409, error: 'Your earlier payment is still being processed. Wait a few minutes, then refresh this page.' };

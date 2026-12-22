@@ -18,6 +18,46 @@ export const expirePendingBookings = (inngest as any).createFunction(
     async ({ step }: any) => {
         const supabase = createAdminClient();
 
+        // Website checkouts about to run out: ask Paystack BEFORE the hold lapses (review 22 Dec 2026).
+        // From the second a hold runs out its room is on sale again, and this job only comes round every
+        // 5 minutes, so a guest in the middle of a bank transfer could lose the room to someone else in
+        // between. A payment that went through is confirmed now; one in progress gets its one extension
+        // while the nights are still held. The window is wider than the 5 minutes between runs, so every
+        // checkout is looked at at least once before its time is up.
+        await step.run('protect-payers', async () => {
+            const { data, error } = await supabase
+                .from('bookings')
+                .select('id, paystack_reference, paystack_access_code, created_at, hold_extended_at')
+                .eq('status', 'pending')
+                .gte('expires_at', new Date().toISOString())
+                .lt('expires_at', new Date(Date.now() + 6 * 60 * 1000).toISOString())
+                .is('hold_extended_at', null)
+                .not('paystack_access_code', 'is', null)
+                .limit(50);
+            if (error) { console.warn('[expire] could not read the checkouts about to run out', error.message); return 0; }
+            let helped = 0;
+            for (const b of (data || []) as any[]) {
+                if (!b.paystack_reference) continue;
+                try {
+                    const v = await verifyPayment(b.paystack_reference);
+                    const st = v?.data?.status;
+                    if (st === 'success') {
+                        const r = await confirmPaidBooking(supabase, { reference: b.paystack_reference, amountKobo: v.data.amount, currency: v.data.currency, raw: v.data });
+                        await announcePayment(supabase, r);
+                        helped++;
+                    } else if (['ongoing', 'pending', 'processing', 'queued'].includes(String(st)) && Date.now() - new Date(b.created_at).getTime() < 60 * 60 * 1000) {
+                        // the same one extension as below, given while the room is still theirs
+                        await supabase.from('bookings').update({ expires_at: new Date(Date.now() + WEBSITE_HOLD_MINUTES * 60 * 1000).toISOString(), hold_extended_at: new Date().toISOString() })
+                            .eq('id', b.id).eq('status', 'pending').is('hold_extended_at', null);
+                        helped++;
+                    }
+                } catch (e: any) {
+                    console.warn('[expire] early Paystack check failed for', b.paystack_reference, e?.message);
+                }
+            }
+            return helped;
+        });
+
         // Step 1: Find expired pending bookings
         const expiredBookings = await step.run('find-expired', async () => {
             const { data, error } = await supabase

@@ -86,6 +86,14 @@ export default function GroupClient({ group, others, fullNights, roomNights, con
     const total = pick && typeof quote?.total === 'number' ? quote.total : applyDiscount(nights * group.price, nights, group.deals);
     // "push someone when they see they are close" (owner, 22 Dec 2026): the long-stay price a few nights away
     const deal = nearDeal(group.price, nights, group.deals);
+    // the push is only shown when the longer stay can really be had: inside the calendar, and one room
+    // free for every night of it
+    const canTake = (n: number) => {
+        if (!checkIn || addDays(checkIn, n) > addDays(new Date(), CALENDAR_DAYS)) return false;
+        if (!roomNights?.length) return true;
+        const want = Array.from({ length: n }, (_, i) => format(addDays(checkIn, i), 'yyyy-MM-dd'));
+        return roomNights.some(taken => want.every(d => !taken.includes(d)));
+    };
     const monthly = (group.deals || [])[0];
     const bookHref = pick && checkIn && checkOut
         ? `/property/${pick.propertyId}?type=${pick.roomTypeId}&in=${format(checkIn, 'yyyy-MM-dd')}&out=${format(checkOut, 'yyyy-MM-dd')}`
@@ -242,14 +250,14 @@ export default function GroupClient({ group, others, fullNights, roomNights, con
                             </div>
                         )}
 
-                        {deal && checkIn && !checking && pick && (
+                        {deal && checkIn && !checking && pick && canTake(deal.nights) && (
                             <div className="mt-3 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-3 text-[13.5px] leading-snug text-amber-950">
                                 <p><b>{deal.now > deal.total ? `Stay ${deal.nights} nights and pay less.` : deal.now === deal.total ? `Stay ${deal.nights} nights for the same price.` : `${deal.more} more night${deal.more === 1 ? '' : 's'} gets you our ${deal.nights}-night price.`}</b>{' '}
                                     {deal.nights} nights is ₦{deal.total.toLocaleString()} (₦{deal.perNight.toLocaleString()} a night). Your {nights} nights cost ₦{deal.now.toLocaleString()}.</p>
                                 <button type="button" onClick={() => setCheckOut(addDays(checkIn, deal.nights))} className="mt-1.5 font-semibold text-green-800 underline">Change to {deal.nights} nights</button>
                             </div>
                         )}
-                        {monthly && nights < monthly.min_nights && !deal && (
+                        {monthly && nights < monthly.min_nights && !(deal && canTake(deal.nights)) && (
                             <p className="mt-3 text-[13px] text-gray-500">Staying longer? {monthly.min_nights} nights for <b className="text-gray-800">₦{applyDiscount(group.price * monthly.min_nights, monthly.min_nights, group.deals).toLocaleString()}</b>.</p>
                         )}
 

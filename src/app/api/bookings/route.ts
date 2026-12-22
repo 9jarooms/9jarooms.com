@@ -7,6 +7,7 @@ import { withFee, paystackFee } from '@/lib/booking/paystack-fee';
 import { z } from 'zod';
 import { computeOptions, groupDuplexes, freeDuplexes, type ApartmentLite, type RoomLite, type BookingOption } from '@/lib/booking/options';
 import { findFreeUnits, priceRoomTypeStay, isBlockedSlot, bookedStays } from '@/lib/booking/room-types';
+import { tightestFirst } from '@/lib/booking/fit';
 import { websiteRoomIds, isAdminUser, websiteOnlyRefusal } from '@/lib/booking/website-rooms';
 import { claimDates, releaseClaim, reclaim, holdExpiry, stayDates, lagosToday, overstayRooms, HOLD_MINUTES, MAX_LOCK_MINUTES, WEBSITE_HOLD_MINUTES } from '@/lib/booking/hold';
 import { notifyCaretakersHold } from '@/lib/booking/notify-caretakers';
@@ -350,8 +351,10 @@ export async function POST(request: NextRequest) {
         // nobody earns commission on it (owner, 18 Dec 2026)
         // (the same test lets them start today: the website takes no other same-day booking, see below)
         const firstDay = lagosToday();
-        // a staff link made for exactly this stay: the staff member has checked the room themselves
-        const linkForStay = !!link && link.checkIn === checkIn;
+        // a staff link made for exactly this stay (same building, same two dates): the staff member has
+        // checked that room themselves. A link for one night in one room is not a pass to start any other
+        // stay today (review 22 Dec 2026); the room itself is checked further down, once it is known.
+        const linkForStay = !!link && link.checkIn === checkIn && link.checkOut === checkOut && link.propertyId === propertyId;
         let stayingOn = false;
         if (!isInternalBooking && guestPhone && (link || checkIn === firstDay)) {
             const p10 = guestPhone.replace(/\D/g, '').slice(-10);
@@ -362,6 +365,8 @@ export async function POST(request: NextRequest) {
             }
         }
         if (stayingOn) link = null;
+        // a stay starting today that only a staff link allows: it is for that link's room alone
+        const tonightByLink = !isInternalBooking && !stayingOn && linkForStay && checkIn === firstDay;
         // WEBSITE ROOMS (pilot, 14 Dec): ticked rooms are sold only on the website. Staff get the guest's
         // booking link instead; an admin may still book one (moving a guest, a real exception), and a
         // maintenance block is never a sale.
@@ -481,12 +486,13 @@ export async function POST(request: NextRequest) {
         // ROOM-TYPE RESOLUTION: a pooled room type (e.g. Kaura "Classic
         // Room" backed by 8 units) resolves to one concrete free unit
         // here, then flows through the normal single-room path below.
-        // Picking a random free unit softens races between simultaneous
-        // guests; claimDates still settles any true collision.
+        // The unit is the one the stay fits tightest (lib/booking/fit.ts);
+        // claimDates still settles any true collision between two guests.
         // ============================================================
         let roomTypePricing: { total: number; perNight: number } | null = null;
         let webHoldCap: { scope: { roomTypeId: string } | { propertyId: string }; allowed: number } | null = null;
         let resolvedRoomTypeId: string | null = null;
+        let pickedForGuest = false;   // we chose the unit (the guest asked for a room type, not a unit)
         let roomTypeIdParam = body.roomTypeId ?? null;
 
         // Pooled listings send the room-type id in the roomId slot (the type
@@ -531,9 +537,11 @@ export async function POST(request: NextRequest) {
                 webHoldCap = { scope: { roomTypeId: roomType.id }, allowed: Math.max(1, Math.floor((candidates.length + open) / 2)) };
                 if (open >= webHoldCap.allowed) return NextResponse.json({ error: BUSY_MESSAGE }, { status: 429 });
             }
-            // the room staff promised, when it is still free
-            const pick = candidates.find(u => u.id === link?.roomId) || candidates[Math.floor(Math.random() * candidates.length)];
+            // the room staff promised, when it is still free; otherwise the room this stay fits tightest
+            // (fills a gap before another guest's arrival before it opens a room that is free for weeks)
+            const pick = candidates.find(u => u.id === link?.roomId) || (await tightestFirst(supabase, candidates, checkIn, checkOut))[0];
             roomId = pick.id;
+            pickedForGuest = true;
             resolvedRoomTypeId = roomType.id;
             roomTypePricing = await priceRoomTypeStay(supabase, roomType, dates);
         }
@@ -863,11 +871,27 @@ export async function POST(request: NextRequest) {
             .filter(slot => isBlockedSlot(slot, preNow));
 
         if (unavailable.length > 0 || (await bookedStays(supabase, [roomId as string], checkIn, checkOut)).size > 0) {
-            return NextResponse.json(
-                { error: `Room not available for selected dates` },
-                { status: 409 }
-            );
+            // We picked this unit a moment ago and another guest took it in between (two people booking the
+            // same dates are sent to the same tightest room): give this guest the next tightest free unit
+            // instead of turning them away while identical rooms stand free (review 22 Dec 2026).
+            let next: { id: string } | undefined;
+            if (pickedForGuest && resolvedRoomTypeId && !tonightByLink) {
+                const pool = await allowedUnits();
+                next = (await tightestFirst(supabase,
+                    (await findFreeUnits(supabase, resolvedRoomTypeId, dates, pool.only)).filter(u => u.id !== roomId && !pool.not?.has(u.id)),
+                    checkIn, checkOut))[0];
+            }
+            if (!next) {
+                return NextResponse.json(
+                    { error: `Room not available for selected dates` },
+                    { status: 409 }
+                );
+            }
+            roomId = next.id;
         }
+
+        // a stay that starts today on a staff link is for the room that link names, and no other
+        if (tonightByLink && roomId !== link?.roomId) return NextResponse.json({ error: SAME_DAY_MESSAGE, sameDay: true }, { status: 400 });
 
         // 2. Get details (price, owner)
         const { data: room } = await supabase
@@ -1028,11 +1052,13 @@ export async function POST(request: NextRequest) {
         // different booking_id
         const conflictDates = await claimDates(supabase, [roomId as string], dates, availabilityStatus, booking.id);
 
-        if (conflictDates.length > 0 && resolvedRoomTypeId) {
+        if (conflictDates.length > 0 && resolvedRoomTypeId && !tonightByLink) {
             // same room type, another unit: the guest does not care which identical room they get
             await releaseClaim(supabase, booking.id);
             const pool = await allowedUnits();
-            const others = (await findFreeUnits(supabase, resolvedRoomTypeId, dates, pool.only)).filter(u => u.id !== roomId && !pool.not?.has(u.id));
+            const others = await tightestFirst(supabase,
+                (await findFreeUnits(supabase, resolvedRoomTypeId, dates, pool.only)).filter(u => u.id !== roomId && !pool.not?.has(u.id)),
+                checkIn, checkOut);
             for (const u of others) {
                 const c = await reclaim(supabase, booking.id, [u.id], dates, availabilityStatus);
                 if (c.length === 0) {

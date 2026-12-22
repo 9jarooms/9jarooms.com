@@ -3,6 +3,7 @@ import { roomMoney } from './paystack-fee';
 import type { createAdminClient } from '@/lib/supabase/server';
 import { reclaim, releaseClaim, roomsOfBooking, stayDates } from '@/lib/booking/hold';
 import { findFreeUnits } from '@/lib/booking/room-types';
+import { tightestFirst } from '@/lib/booking/fit';
 import { websiteRoomIds } from '@/lib/booking/website-rooms';
 import { creditLink } from '@/lib/booking/booking-links';
 import { isExtension, extensionPaid } from '@/lib/booking/extend';
@@ -125,6 +126,19 @@ export async function confirmPaidBooking(supabase: Db, input: {
         return { booking, alreadyPaid: true };
     }
 
+    // The money, in the ledger once (unique per Paystack reference), and BEFORE any room is touched
+    // (review 22 Dec 2026). Paystack's webhook and the guest's own return to the site arrive in the same
+    // second; the ledger lets only one of them write this row, and only that one goes on to claim rooms
+    // and set the status. The other leaves it to them. Before, both could work on the rooms at once, and
+    // on a late payment one could cancel the booking the other had just moved to a free room.
+    const { error: ledgerErr } = await supabase.from('booking_payments').insert({
+        booking_id: booking.id, amount, method: 'Paystack', note: `Paid online · ref ${input.reference}${fee ? ` · the guest also paid the ₦${fee.toLocaleString('en-NG')} Paystack fee` : ''}`, paystack_reference: input.reference,
+    });
+    if (ledgerErr && !/duplicate|unique/i.test(ledgerErr.message)) throw new Error(`Ledger write failed: ${ledgerErr.message}`);
+    // the row was not there when we looked and is there now: the other caller wrote it a moment ago.
+    // (If it WAS there, it is a half-finished confirmation over two minutes old: carry on and finish it.)
+    if (ledgerErr && !same) return { booking, alreadyPaid: true };
+
     // Whatever the status, the nights must be ours before calling it paid: a hold can run out while
     // the guest is on Paystack and the room can be taken.
     let refundNeeded = false;
@@ -151,14 +165,24 @@ export async function confirmPaidBooking(supabase: Db, input: {
         const dates = stayDates(booking.check_in, booking.check_out);
         const conflicts = await reclaim(supabase, booking.id, roomIds, dates, 'booked');
         if (conflicts.length > 0) {
+            // Paystack's webhook and the guest's own return to the site can both be here in the same second.
+            // If the other one has already moved this booking to another room (or confirmed it), the
+            // "conflict" is the other caller's work: leave it alone. Carrying on used to find no free room
+            // (the new room looks taken, by this very booking), release its nights and cancel a booking that
+            // had just been confirmed (review 22 Dec 2026).
+            const { data: fresh } = await supabase.from('bookings').select('status, room_id').eq('id', booking.id).maybeSingle();
+            if (fresh && (fresh.room_id !== booking.room_id || (fresh.status !== booking.status && ['confirmed', 'paid'].includes(fresh.status)))) {
+                return { booking, alreadyPaid: true };
+            }
             // the room went, but an identical room of the same type may be free: give them that one
             // instead (they booked the type, not the unit) rather than a refund
             if (booking.room_type_id && roomIds.length === 1) {
                 // a website guest is moved only to another website room (staff rooms are the sales team's)
                 // and a staff booking never into one (those are sold only on the website)
                 const web = await websiteRoomIds(supabase);
-                const pool = (await findFreeUnits(supabase, booking.room_type_id, dates, byStaff ? null : web))
-                    .filter(u => !byStaff || !web?.has(u.id));
+                const pool = await tightestFirst(supabase,
+                    (await findFreeUnits(supabase, booking.room_type_id, dates, byStaff ? null : web)).filter(u => !byStaff || !web?.has(u.id)),
+                    booking.check_in, booking.check_out);
                 for (const u of pool) {
                     if ((await reclaim(supabase, booking.id, [u.id], dates, 'booked')).length === 0) { movedTo = u.id; break; }
                 }
@@ -176,11 +200,6 @@ export async function confirmPaidBooking(supabase: Db, input: {
         }
     }
 
-    // the money, in the ledger once (unique per Paystack reference)
-    const { error: ledgerErr } = await supabase.from('booking_payments').insert({
-        booking_id: booking.id, amount, method: 'Paystack', note: `Paid online · ref ${input.reference}${fee ? ` · the guest also paid the ₦${fee.toLocaleString('en-NG')} Paystack fee` : ''}`, paystack_reference: input.reference,
-    });
-    if (ledgerErr && !/duplicate|unique/i.test(ledgerErr.message)) throw new Error(`Ledger write failed: ${ledgerErr.message}`);
     const { data: rows } = await supabase.from('booking_payments').select('amount').eq('booking_id', booking.id);
     const paidSoFar = (rows || []).reduce((t, r) => t + Number(r.amount), 0);
     booking.paid_so_far = paidSoFar;   // what the emails print as paid (never the price)

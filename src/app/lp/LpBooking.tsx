@@ -137,9 +137,9 @@ export function thumb(src: string, width = 420) {
 
 // The WhatsApp pages (owner, 21 Dec 2026): tapping "Book on WhatsApp" on a room asks for the dates right
 // there, then one more tap opens WhatsApp with the room and the dates already typed in.
-function DatesSheet({ room, accent, d, btn, checkIn, checkOut, nights, summary, href, hrefNoDates, onDates, onSend, onChat, onClose, onLonger }: {
+function DatesSheet({ room, accent, d, btn, checkIn, checkOut, nights, summary, href, hrefNoDates, onDates, onSend, onChat, onClose, onLonger, canLonger }: {
     room: LpRoom; accent: string; d: string; btn: string; checkIn: Date | null; checkOut: Date | null; nights: number; summary: string;
-    href: string; hrefNoDates: string; onDates: (a: Date, b: Date) => void; onSend: () => void; onChat: () => void; onClose: () => void; onLonger: (n: number) => void;
+    href: string; hrefNoDates: string; onDates: (a: Date, b: Date) => void; onSend: () => void; onChat: () => void; onClose: () => void; onLonger: (n: number) => void; canLonger: (n: number) => boolean;
 }) {
     const deal = nearDeal(room.price, nights, room.deals);
     useEffect(() => {
@@ -171,7 +171,7 @@ function DatesSheet({ room, accent, d, btn, checkIn, checkOut, nights, summary, 
                     <p className="mb-2.5 text-center text-[0.98rem] text-[#111]" aria-live="polite">
                         {nights > 0 ? <><b>{summary}</b> · <b>{naira(stayPrice(room, nights))}</b></> : <span className="text-[#666]">{checkIn ? 'Now tap the day you leave.' : 'Pick your two dates, then send.'}</span>}
                     </p>
-                    {deal && <div className="mb-2.5"><LongStayPush deal={deal} nights={nights} accent={accent} onTake={() => onLonger(deal.nights)} /></div>}
+                    {deal && canLonger(deal.nights) && <div className="mb-2.5"><LongStayPush deal={deal} nights={nights} accent={accent} onTake={() => onLonger(deal.nights)} /></div>}
                     {nights > 0 ? (
                         <a href={href} target="_blank" rel="noopener noreferrer" onClick={onSend} className={`${btn} py-4 text-[1.1rem] tracking-wide`} style={{ background: accent }}>Send on WhatsApp</a>
                     ) : (
@@ -221,11 +221,13 @@ export default function LpBooking({ rooms, whatsapp, accent, accentDark, today, 
         return (unitSets.get(r.slug) || []).filter(u => nightsOf.every(d => !u.has(d))).length;
     };
     const first = day(today), last = addDays(first, CALENDAR_DAYS);
+    // online stays start tomorrow, so a pay page never offers dates that begin today
+    const earliest = mode === 'whatsapp' ? first : addDays(first, 1);
     const nearest = (r: LpRoom, start: Date, n: number): Date | null => {
         for (let k = 1; k <= 60; k++) {
             const later = addDays(start, k), earlier = addDays(start, -k);
             if (addDays(later, n) <= last && freeUnits(r, later, n) > 0) return later;
-            if (earlier >= first && freeUnits(r, earlier, n) > 0) return earlier;
+            if (earlier >= earliest && freeUnits(r, earlier, n) > 0) return earlier;
         }
         return null;
     };
@@ -242,6 +244,13 @@ export default function LpBooking({ rooms, whatsapp, accent, accentDark, today, 
 
     // wake the server as the page opens, so the first real check is not the slow one
     useEffect(() => { fetch('/api/search?warm=1').catch(() => { }); }, []);
+    // back from Paystack with the Back button: the phone shows this page again as it was left, with the
+    // Pay button still saying "Opening payment…". Wake it up.
+    useEffect(() => {
+        const back = (e: PageTransitionEvent) => { if (e.persisted) setBusy(false); };
+        window.addEventListener('pageshow', back);
+        return () => window.removeEventListener('pageshow', back);
+    }, []);
     // every room is asked for on WhatsApp (the /stay WhatsApp page): nothing to check with the server
     const allAsk = rooms.every(r => r.ask);
     // the WhatsApp pages: no calendar step first. A tap on a room asks for the dates in a pop-up.
@@ -352,7 +361,7 @@ export default function LpBooking({ rooms, whatsapp, accent, accentDark, today, 
             {asked && (
                 <DatesSheet room={asked} accent={accent} d={d} btn={BTN} checkIn={checkIn} checkOut={checkOut} nights={nights} summary={`${stayText} · ${nightsText}`}
                     href={waFor(asked)} hrefNoDates={waLink(whatsapp, `Hi 9jaRooms, I am looking for the ${asked.title} (${naira(asked.price)} a night). Which dates are free?${ref}`)}
-                    onDates={setDates} onLonger={longer} onSend={() => { lead(asked); setTimeout(closeAsk, 400); }} onChat={() => { trackLead({ content_name: asked.title, page }); setTimeout(closeAsk, 400); }} onClose={closeAsk} />
+                    onDates={setDates} onLonger={longer} canLonger={canStay} onSend={() => { lead(asked); setTimeout(closeAsk, 400); }} onChat={() => { trackLead({ content_name: asked.title, page }); setTimeout(closeAsk, 400); }} onClose={closeAsk} />
             )}
             {seen && viewing && <Photos title={seen.title} photos={seen.photos} start={viewing.at} onClose={() => setViewing(null)} d={d} />}
 
@@ -464,7 +473,12 @@ export default function LpBooking({ rooms, whatsapp, accent, accentDark, today, 
                                                 {r.includes.map(t => <li key={t} className="flex gap-2"><span className="font-bold" style={{ color: accent }}>✓</span><span>{t}</span></li>)}
                                             </ul>
                                         )}
-                                        {(() => { const deal = nearDeal(r.price, nights, r.deals); return deal ? <div className="mt-4"><LongStayPush deal={deal} nights={nights} accent={accent} onTake={canStay(deal.nights) ? () => longer(deal.nights) : undefined} /></div> : null; })()}
+                                        {(() => {
+                                            // only when the longer stay can really be had: inside the calendar, and one room free for all of it
+                                            const deal = nearDeal(r.price, nights, r.deals);
+                                            return deal && checkIn && canStay(deal.nights) && freeUnits(r, checkIn, deal.nights) > 0
+                                                ? <div className="mt-4"><LongStayPush deal={deal} nights={nights} accent={accent} onTake={() => longer(deal.nights)} /></div> : null;
+                                        })()}
                                         <div className={`mt-4 space-y-1 rounded-lg ${site ? 'bg-gray-50' : 'bg-[#f6f4ef]'} px-3.5 py-3 text-[0.98rem] text-[#333]`}>
                                             <p className="flex justify-between gap-3"><span>{stayText}</span><span className="shrink-0">{nightsText}</span></p>
                                             <p className="flex justify-between"><span>Room</span><span>{naira(total)}</span></p>

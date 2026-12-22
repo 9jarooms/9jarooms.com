@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Lock, ShieldCheck, CalendarDays, MapPin } from 'lucide-react';
 import { emailSuggestion, phoneDigits } from '@/lib/booking/limits';
 import { paystackFee, withFee } from '@/lib/booking/paystack-fee';
@@ -23,6 +23,12 @@ export default function LinkCheckout(p: Props) {
     const [total, setTotal] = useState(p.total);
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState('');
+    // back from Paystack with the Back button: the phone shows this page as it was left, button still busy
+    useEffect(() => {
+        const back = (e: PageTransitionEvent) => { if (e.persisted) setBusy(false); };
+        window.addEventListener('pageshow', back);
+        return () => window.removeEventListener('pageshow', back);
+    }, []);
 
     const phoneOk = !!phoneDigits(phone);
     const emailOk = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email.trim());

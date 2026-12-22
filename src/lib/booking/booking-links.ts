@@ -4,6 +4,7 @@ import { lagosToday, overstayRooms, stayDates } from '@/lib/booking/hold';
 import { bookedStays, isBlockedSlot, findFreeUnits, priceRoomTypeStay } from '@/lib/booking/room-types';
 import { websiteRoomIds, siteUrl } from '@/lib/booking/website-rooms';
 import { applyDiscount } from '@/lib/booking/limits';
+import { readAll } from '@/lib/supabase/read-all';
 
 // BOOKING LINKS (owner, 17 Dec 2026): website rooms are sold only on the website, and staff still earn
 // on them. A staff member picks the room and the dates in the app, the server checks the room is free,
@@ -80,12 +81,12 @@ export async function roomStates(supabase: Db, roomIds: string[], checkIn: strin
     const out = new Map<string, RoomState>(roomIds.map(id => [id, { free: true }]));
     const dates = stayDates(checkIn, checkOut);
     if (!roomIds.length || !dates.length) return out;
-    const { data: slots, error } = await supabase.from('availability')
+    // every row, page by page: 20 rooms over a long stay is more than the 1,000 rows one read returns
+    const slots = await readAll((from, to) => supabase.from('availability')
         .select('room_id, date, status, booking:bookings(status, expires_at)')
-        .in('room_id', roomIds).in('date', dates).order('date').limit(1000);
-    if (error) throw new Error(`Could not read the calendar: ${error.message}`);
+        .in('room_id', roomIds).in('date', dates).order('date').order('room_id').range(from, to));
     const now = new Date();
-    for (const s of (slots || []) as unknown as { room_id: string; date: string; status: string; booking?: { status: string; expires_at: string | null } | null }[]) {
+    for (const s of slots as unknown as { room_id: string; date: string; status: string; booking?: { status: string; expires_at: string | null } | null }[]) {
         if (!isBlockedSlot(s, now)) continue;
         const had = out.get(s.room_id);
         const paying = s.status === 'held';

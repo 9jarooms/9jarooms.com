@@ -287,6 +287,47 @@ describe('the staff member who sent the link earns the booking', () => {
         // that room is gone now: the next guest on the same link is told, never given a second booking
         expect((await guest({ roomId: R(1), roomTypeId: undefined, linkCode: l.code })).status).toBe(409);
     });
+    it('a link for tonight opens tonight for its own room and dates only', async () => {
+        const TODAY = lagosToday(), TOMORROW = addDays(TODAY, 1);
+        const tonight = (extra: Record<string, unknown>) => guest({ roomId: R(1), roomTypeId: undefined, checkIn: TODAY, checkOut: TOMORROW, ...extra });
+        db = seed(3);
+        // nobody books today on the website without a link
+        const none = await tonight({});
+        expect(none.status).toBe(400);
+        expect((await none.json()).sameDay).toBe(true);
+        const l = await link('musa', { checkIn: TODAY, checkOut: TOMORROW });
+        expect(l.status).toBe(200);
+        // the same link is not a pass for a longer stay, another room, or "any room of this kind"
+        expect((await tonight({ linkCode: l.code, checkOut: addDays(TODAY, 4) })).status).toBe(400);
+        expect((await tonight({ linkCode: l.code, roomId: R(2) })).status).toBe(400);
+        expect(db.tables.bookings).toHaveLength(0);
+        // the room and dates staff checked: goes through, in that room
+        expect((await tonight({ linkCode: l.code, expectedTotal: 35000 })).status).toBe(200);
+        expect(db.tables.bookings[0]).toMatchObject({ room_id: R(1), check_in: TODAY, check_out: TOMORROW });
+        // that room is taken now: the link does not slide the next guest into a room nobody checked
+        const next = await guest({ linkCode: l.code, checkIn: TODAY, checkOut: TOMORROW });
+        expect(next.status).toBe(400);
+        expect(db.tables.bookings).toHaveLength(1);
+    });
+    it('paid late with the first room gone, webhook and return page at the same moment: moved once, never cancelled', async () => {
+        for (let i = 0; i < 20; i++) {
+            db = seed(2);
+            await guest({ roomId: R(1), roomTypeId: undefined });
+            const late = db.tables.bookings[0];
+            late.expires_at = new Date(Date.now() - 60_000).toISOString();
+            // someone else takes and pays for the first room once the hold has run out
+            expect((await guest({ roomId: R(1), roomTypeId: undefined })).status).toBe(200);
+            await pay(db.tables.bookings[1]);
+            const both = await Promise.all([pay(late), pay(late)]);
+            expect(both.some(r => r.refundNeeded)).toBe(false);
+            expect(late.status).toBe('paid');
+            expect(late.room_id).toBe(R(2));
+            expect(db.tables.booking_payments.filter((x: any) => x.booking_id === late.id)).toHaveLength(1);
+            const mine = db.tables.availability.filter((c: any) => c.booking_id === late.id);
+            expect(mine.map((c: any) => c.room_id)).toEqual([R(2), R(2)]);
+            for (const set of liveHolders().values()) expect(set.size).toBe(1);
+        }
+    });
     it('links stop working after a week', async () => {
         db = seed(1);
         const l = await link();
