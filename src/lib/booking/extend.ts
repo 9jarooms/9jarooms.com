@@ -3,7 +3,7 @@ import { claimDates, releaseClaim, stayDates, lagosToday, holdExpiry, WEBSITE_HO
 import { isBlockedSlot, priceRoomTypeStay } from '@/lib/booking/room-types';
 import { websiteRoomIds, siteUrl, bookingLink } from '@/lib/booking/website-rooms';
 import { quoteRoomType, applyDiscount } from '@/lib/booking/quote';
-import { addDays, ONLINE_MAX_NIGHTS } from '@/lib/booking/limits';
+import { addDays } from '@/lib/booking/limits';
 import { audit } from '@/lib/booking/crm-ops';
 
 // EXTEND YOUR STAY (owner, 18 Dec 2026). A website guest types the reference from their confirmation
@@ -30,7 +30,7 @@ export const isExtension = (b: { client_request_id?: string | null } | null | un
 export const extensionOf = (b: { client_request_id?: string | null } | null | undefined) => (isExtension(b) ? String(b!.client_request_id).slice(EXT_PREFIX.length) : null);
 
 const LIVE = ['confirmed', 'paid', 'checked_in'];
-export const MAX_EXTRA_NIGHTS = ONLINE_MAX_NIGHTS;
+export const MAX_EXTRA_NIGHTS = 30;         // one extension adds up to a month (it was the website's 14-night limit until 22 Dec 2026)
 export const MAX_TRIES_A_DAY = 5;          // payment attempts per stay in 24 hours
 
 // What Paystack says about a payment: paid, still going (a bank transfer, an open checkout), or not paid.
@@ -136,7 +136,7 @@ async function sameRoomPrice(db: Db, stay: Stay, dates: string[]): Promise<numbe
     const { data: type } = await db.from('room_types').select('id, price_per_night, is_active').eq('id', stay.room_type_id).maybeSingle();
     if (!type || type.is_active === false) return null;
     const price = await priceRoomTypeStay(db as never, type, dates);
-    return applyDiscount(price.total, dates.length, stay.property?.discount_rules);
+    return applyDiscount(price.total, dates.length, stay.property?.discount_rules, stay.room_type_id);
 }
 
 // Is the guest's room a website room on a live listing? Only those are extended online.
@@ -178,7 +178,7 @@ export async function startExtension(db: Db, stay: Stay, nights: number, opts: {
     { ok: true; booking: { id: string; paystack_reference: string; total_amount: number; expires_at: string }; quote: Extract<ExtensionQuote, { sameRoom: true }> }
     | { ok: false; status: number; error: string; quote?: ExtensionQuote }> {
     const key = `${EXT_PREFIX}${stay.id}`;
-    // no stay can tie its room up with endless unpaid tries (each holds the nights for 20 minutes)
+    // no stay can tie its room up with endless unpaid tries (each holds the nights for 10 minutes)
     const since = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
     const { count: tries } = await db.from('audit_log').select('id', { count: 'exact', head: true })
         .eq('action', 'extension_started').eq('detail->>of', stay.id).gte('at', since);

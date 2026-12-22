@@ -2,7 +2,7 @@
 // Checked on the raw strings BEFORE any list of nights is built, so a huge range can never
 // make the server build millions of dates.
 
-export const ONLINE_MAX_NIGHTS = 14;     // a website guest pays online for up to 14 nights; longer stays go through the team
+export const ONLINE_MAX_NIGHTS = 120;    // as long as the calendar reads (was 14 until 22 Dec 2026: the owner opened long stays online, at the monthly price)
 export const STAFF_MAX_NIGHTS = 365;     // staff can enter up to a year
 export const CALENDAR_DAYS = 120;        // how far ahead the public calendars read
 export const MAX_RANGE_NIGHTS = 400;     // the most any public availability request may span
@@ -67,15 +67,47 @@ export function emailSuggestion(email: string): string | null {
     return fix ? `${email.trim().slice(0, at)}@${fix}` : null;
 }
 
-export interface DiscountRuleLite { min_nights: number; discount_percent?: number | null; discount_amount?: number | null }
+export interface DiscountRuleLite { min_nights: number; discount_percent?: number | null; discount_amount?: number | null; room_type_ids?: string[] | null }
+
+// A rule can name the kinds of room it is for (room_type_ids). The owner gave the monthly price for the
+// ₦35,000 studios only (22 Dec 2026), and their buildings also hold other kinds of room, so a rule that
+// names kinds never touches another kind, or a booking whose kind is not known.
+export function rulesFor(rules: unknown, roomTypeId?: string | null): DiscountRuleLite[] {
+    if (!Array.isArray(rules)) return [];
+    return (rules as DiscountRuleLite[]).filter(r => r && (!Array.isArray(r.room_type_ids) || !r.room_type_ids.length || (!!roomTypeId && r.room_type_ids.includes(roomTypeId))));
+}
 
 // The property's best long-stay rule for this many nights: the ONE rule the booking API charges and
 // the pages show (audit B3-06).
-export function applyDiscount(total: number, nights: number, rules: unknown): number {
-    if (!Array.isArray(rules) || !rules.length) return total;
-    const best = [...(rules as DiscountRuleLite[])].sort((a, b) => b.min_nights - a.min_nights).find(r => nights >= r.min_nights);
+export function applyDiscount(total: number, nights: number, rules: unknown, roomTypeId?: string | null): number {
+    const mine = rulesFor(rules, roomTypeId);
+    if (!mine.length) return total;
+    const best = [...mine].sort((a, b) => b.min_nights - a.min_nights).find(r => nights >= r.min_nights);
     if (!best) return total;
     if (best.discount_percent) return Math.round(total * (1 - best.discount_percent / 100));
     if (best.discount_amount) return Math.max(0, total - best.discount_amount);
     return total;
+}
+
+// The long-stay price a guest is close to (owner, 22 Dec 2026: "push someone when they see they are close").
+// From 10 nights before a rule starts: how many more nights it takes and what the longer stay costs,
+// worked out with the same applyDiscount the booking API charges with.
+export interface NearDeal { nights: number; more: number; total: number; now: number; perNight: number }
+export function nearDeal(perNight: number, nights: number, rules: unknown): NearDeal | null {
+    if (!Array.isArray(rules) || nights <= 0 || !(perNight > 0)) return null;
+    const next = (rules as DiscountRuleLite[])
+        .filter(r => (r.discount_percent || r.discount_amount) && r.min_nights > nights)
+        .sort((a, b) => a.min_nights - b.min_nights)[0];
+    if (!next || next.min_nights - nights > 10) return null;
+    const total = applyDiscount(perNight * next.min_nights, next.min_nights, rules);
+    const now = applyDiscount(perNight * nights, nights, rules);
+    if (total >= perNight * next.min_nights) return null;   // a rule that takes nothing off is no deal
+    return { nights: next.min_nights, more: next.min_nights - nights, total, now, perNight: Math.round(total / next.min_nights) };
+}
+
+// The rules the booking system really applies (a percentage or an amount off), as a page may show them.
+export function appliedRules(rules: unknown, roomTypeId?: string | null): DiscountRuleLite[] {
+    return rulesFor(rules, roomTypeId).filter(r => Number(r?.min_nights) > 0 && (Number(r.discount_percent) > 0 || Number(r.discount_amount) > 0))
+        .map(r => ({ min_nights: Number(r.min_nights), ...(r.discount_percent ? { discount_percent: Number(r.discount_percent) } : { discount_amount: Number(r.discount_amount) }) }))
+        .sort((a, b) => a.min_nights - b.min_nights);
 }

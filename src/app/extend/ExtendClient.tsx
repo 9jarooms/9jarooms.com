@@ -154,7 +154,7 @@ export default function ExtendClient() {
                                 <button onClick={pay} disabled={paying || quoting} className="mt-5 flex w-full items-center justify-center gap-2 rounded-xl bg-green-700 py-3 text-sm font-semibold text-white disabled:opacity-60">
                                     {paying && <Loader2 className="h-4 w-4 animate-spin" />}Pay {naira(quote.toPay)}
                                 </button>
-                                <p className="mt-2 text-center text-xs text-gray-500">The room is held for you for 20 minutes while you pay.</p>
+                                <p className="mt-2 text-center text-xs text-gray-500">The room is held for you for 10 minutes while you pay.</p>
                             </div>
                         )}
                         {quote && !quote.sameRoom && (

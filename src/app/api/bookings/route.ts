@@ -927,7 +927,7 @@ export async function POST(request: NextRequest) {
         let totalAmount = roomTypePricing ? roomTypePricing.total : pricePerNight * nightCount;
 
         // Apply discount from property's discount_rules (the same function the pages quote with)
-        if (bookingType !== 'maintenance') totalAmount = applyDiscount(totalAmount, nightCount, property.discount_rules);
+        if (bookingType !== 'maintenance') totalAmount = applyDiscount(totalAmount, nightCount, property.discount_rules, resolvedRoomTypeId);
         // the guest is charged what they were shown, or told the new price before anything is held
         if (!isInternalBooking && body.expectedTotal != null && Math.abs(body.expectedTotal - totalAmount) > 1) {
             return NextResponse.json({ error: `The price for these dates is ₦${Math.round(totalAmount).toLocaleString('en-NG')}. Check it and tap Pay again.`, priceChanged: true, total: totalAmount }, { status: 409 });

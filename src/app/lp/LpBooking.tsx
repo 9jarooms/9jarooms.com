@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import Image from 'next/image';
 import { addDays, format } from 'date-fns';
 import BookingCalendar from '@/components/BookingCalendar';
-import { CALENDAR_DAYS, phoneDigits, emailSuggestion } from '@/lib/booking/limits';
+import { CALENDAR_DAYS, phoneDigits, emailSuggestion, applyDiscount, nearDeal, type DiscountRuleLite, type NearDeal } from '@/lib/booking/limits';
 import { paystackFee, withFee } from '@/lib/booking/paystack-fee';
 import { trackLead } from '@/lib/meta-pixel';
 import { visitEvent } from '@/lib/visit-track';
@@ -30,6 +30,7 @@ export type LpRoom = {
     includes: string[];
     units: string[][];      // for each room of this kind, the nights it is taken (no room names)
     ask?: boolean;          // not a website room: never sold online, the guest asks for it on WhatsApp
+    deals?: DiscountRuleLite[];   // the long-stay prices its buildings charge (30 nights for the monthly price)
 };
 
 // mode (the /stay split test, 20 Dec 2026): 'book' = pay here (the default, /lp and /stay/book);
@@ -40,6 +41,28 @@ type Result = { available: boolean; freeRooms: number; total: number | null; rea
 type Search = { results?: Record<string, Result>; online?: boolean; error?: string };
 
 const naira = (n: number) => `₦${Math.round(n).toLocaleString('en-NG')}`;
+// what a stay costs: the nightly price, less the long-stay price where one applies (as the booking API charges)
+const stayPrice = (r: LpRoom, n: number) => applyDiscount(n * r.price, n, r.deals || []);
+const longStay = (r: LpRoom) => { const rule = (r.deals || [])[0]; return rule ? { nights: rule.min_nights, total: stayPrice(r, rule.min_nights) } : null; };
+
+// "push someone when they see they are close" (owner, 22 Dec 2026): from 10 nights before a long-stay
+// price starts, say what the longer stay costs, with one tap to take it.
+function LongStayPush({ deal, nights, accent, onTake }: { deal: NearDeal; nights: number; accent: string; onTake?: () => void }) {
+    const save = deal.now - deal.total;
+    const more = `${deal.more} more night${deal.more === 1 ? '' : 's'}`;
+    return (
+        <div className="rounded-lg border border-[#ecd27a] bg-[#fff7d6] px-3.5 py-3 text-left text-[0.93rem] leading-snug text-[#3a3000]" data-push="long-stay">
+            <p>
+                <b>{save > 0 ? `Stay ${deal.nights} nights and pay less.` : save === 0 ? `Stay ${deal.nights} nights for the same price.` : `${more} gets you our ${deal.nights}-night price.`}</b>{' '}
+                {deal.nights} nights is {naira(deal.total)} ({naira(deal.perNight)} a night).{' '}
+                {save > 0 ? `Your ${nights} nights cost ${naira(deal.now)}, so you save ${naira(save)} and stay ${more}.`
+                    : save === 0 ? `That is what your ${nights} nights cost, so the ${more} cost you nothing.`
+                        : `Your ${nights} nights cost ${naira(deal.now)}.`}
+            </p>
+            {onTake && <button type="button" onClick={onTake} className="mt-1.5 text-[0.95rem] font-bold underline" style={{ color: accent }}>Change to {deal.nights} nights</button>}
+        </div>
+    );
+}
 const waLink = (n: string, text: string) => `https://wa.me/${n.replace(/[^0-9]/g, '').replace(/^0/, '234')}?text=${encodeURIComponent(text)}`;
 const iso = (d: Date) => format(d, 'yyyy-MM-dd');
 const day = (s: string) => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d); };
@@ -114,10 +137,11 @@ export function thumb(src: string, width = 420) {
 
 // The WhatsApp pages (owner, 21 Dec 2026): tapping "Book on WhatsApp" on a room asks for the dates right
 // there, then one more tap opens WhatsApp with the room and the dates already typed in.
-function DatesSheet({ room, accent, d, btn, checkIn, checkOut, nights, summary, href, hrefNoDates, onDates, onSend, onChat, onClose }: {
+function DatesSheet({ room, accent, d, btn, checkIn, checkOut, nights, summary, href, hrefNoDates, onDates, onSend, onChat, onClose, onLonger }: {
     room: LpRoom; accent: string; d: string; btn: string; checkIn: Date | null; checkOut: Date | null; nights: number; summary: string;
-    href: string; hrefNoDates: string; onDates: (a: Date, b: Date) => void; onSend: () => void; onChat: () => void; onClose: () => void;
+    href: string; hrefNoDates: string; onDates: (a: Date, b: Date) => void; onSend: () => void; onChat: () => void; onClose: () => void; onLonger: (n: number) => void;
 }) {
+    const deal = nearDeal(room.price, nights, room.deals);
     useEffect(() => {
         const key = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
         window.addEventListener('keydown', key);
@@ -145,8 +169,9 @@ function DatesSheet({ room, accent, d, btn, checkIn, checkOut, nights, summary, 
                 </div>
                 <div className="border-t border-[#eee] bg-white px-5 pb-[max(1rem,env(safe-area-inset-bottom))] pt-3">
                     <p className="mb-2.5 text-center text-[0.98rem] text-[#111]" aria-live="polite">
-                        {nights > 0 ? <><b>{summary}</b> · <b>{naira(nights * room.price)}</b></> : <span className="text-[#666]">{checkIn ? 'Now tap the day you leave.' : 'Pick your two dates, then send.'}</span>}
+                        {nights > 0 ? <><b>{summary}</b> · <b>{naira(stayPrice(room, nights))}</b></> : <span className="text-[#666]">{checkIn ? 'Now tap the day you leave.' : 'Pick your two dates, then send.'}</span>}
                     </p>
+                    {deal && <div className="mb-2.5"><LongStayPush deal={deal} nights={nights} accent={accent} onTake={() => onLonger(deal.nights)} /></div>}
                     {nights > 0 ? (
                         <a href={href} target="_blank" rel="noopener noreferrer" onClick={onSend} className={`${btn} py-4 text-[1.1rem] tracking-wide`} style={{ background: accent }}>Send on WhatsApp</a>
                     ) : (
@@ -243,7 +268,7 @@ export default function LpBooking({ rooms, whatsapp, accent, accentDark, today, 
         if (!stayKey || !checkIn) return null;
         if (confirmed) return confirmed;
         if (found?.error) return null;
-        return Object.fromEntries(rooms.filter(r => !r.ask).map(r => { const n = freeUnits(r, checkIn, nights); return [r.slug, { available: n > 0, freeRooms: n, total: n > 0 ? nights * r.price : null }]; }));
+        return Object.fromEntries(rooms.filter(r => !r.ask).map(r => { const n = freeUnits(r, checkIn, nights); return [r.slug, { available: n > 0, freeRooms: n, total: n > 0 ? stayPrice(r, nights) : null }]; }));
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [stayKey, confirmed, found?.error, rooms]);
     const isFree = (r: LpRoom) => !r.ask && !!shownResults?.[r.slug]?.available;
@@ -255,7 +280,7 @@ export default function LpBooking({ rooms, whatsapp, accent, accentDark, today, 
     const room = rooms.find(r => r.slug === slug) || null;
     const picked = room ? shownResults?.[room.slug] : null;
     const sure = room ? confirmed?.[room.slug] : null;          // the server's word on the picked room
-    const total = newTotal?.key === pickKey ? newTotal.total : picked?.total ?? (room ? nights * room.price : 0);
+    const total = newTotal?.key === pickKey ? newTotal.total : picked?.total ?? (room ? stayPrice(room, nights) : 0);
     const payOnline = mode === 'book' && (found?.online ?? online);
     const phoneOk = !!phoneDigits(phone);
     const emailOk = EMAIL.test(email.trim());
@@ -267,14 +292,14 @@ export default function LpBooking({ rooms, whatsapp, accent, accentDark, today, 
     const waAsk = waLink(whatsapp, `Hi 9jaRooms, I have a question about your rooms${stayText ? ` for ${stayText}` : ''}.${ref}`);
     // the team gets the room, the dates and how long, already typed in (owner, 20 Dec 2026)
     const waFor = (r: LpRoom) => waLink(whatsapp, stayText
-        ? `Hi 9jaRooms, I am looking for the ${r.title} (${naira(r.price)} a night) from ${stayText}, ${nightsText}. Is it free?${ref}`
+        ? `Hi 9jaRooms, I am looking for the ${r.title} (${naira(r.price)} a night) from ${stayText}, ${nightsText}${stayPrice(r, nights) < nights * r.price ? `, at the long-stay price of ${naira(stayPrice(r, nights))}` : ''}. Is it free?${ref}`
         : `Hi 9jaRooms, I am looking for the ${r.title} (${naira(r.price)} a night). Which dates are free?${ref}`);
     // for the owner's Visitors screen: the dates a visitor chose, and what came back for them
     // eslint-disable-next-line react-hooks/exhaustive-deps
     useEffect(() => { if (stayKey) visitEvent('dates', `${ci} to ${co}`, { s: 'rooms' }); }, [stayKey]);
     // eslint-disable-next-line react-hooks/exhaustive-deps
     useEffect(() => { if (stayKey && confirmed) visitEvent('results', `${freeCount} of ${online_.length} room types free`, { s: 'rooms' }); }, [stayKey, !!confirmed]);
-    const lead = (r: LpRoom) => trackLead({ content_name: r.title, page, nights: nights || undefined, value: nights ? nights * r.price : undefined });
+    const lead = (r: LpRoom) => trackLead({ content_name: r.title, page, nights: nights || undefined, value: nights ? stayPrice(r, nights) : undefined });
 
     const setDates = (a: Date, b: Date) => { setCheckIn(a); setCheckOut(b); setSlug(''); setError(''); setNewTotal(null); };
     // phones: the rooms are below the calendar, so bring them into view once the dates are in
@@ -318,13 +343,16 @@ export default function LpBooking({ rooms, whatsapp, accent, accentDark, today, 
     const seen = viewing ? rooms.find(r => r.slug === viewing.slug) : null;
     const asked = asking ? rooms.find(r => r.slug === asking) : null;
     const closeAsk = () => setAsking('');
+    // the long-stay push: keep the check-in, move the check-out (only as far as the calendar reads)
+    const canStay = (n: number) => !!checkIn && addDays(checkIn, n) <= addDays(new Date(), CALENDAR_DAYS);
+    const longer = (n: number) => { if (checkIn && canStay(n)) { setDates(checkIn, addDays(checkIn, n)); visitEvent('btn', `Change to ${n} nights`, { s: 'rooms' }); } };
 
     return (
         <div className={simple ? 'mt-7 max-w-[760px]' : 'mt-9 grid gap-8 lg:grid-cols-[400px_1fr] lg:items-start lg:gap-10'}>
             {asked && (
                 <DatesSheet room={asked} accent={accent} d={d} btn={BTN} checkIn={checkIn} checkOut={checkOut} nights={nights} summary={`${stayText} · ${nightsText}`}
                     href={waFor(asked)} hrefNoDates={waLink(whatsapp, `Hi 9jaRooms, I am looking for the ${asked.title} (${naira(asked.price)} a night). Which dates are free?${ref}`)}
-                    onDates={setDates} onSend={() => { lead(asked); setTimeout(closeAsk, 400); }} onChat={() => { trackLead({ content_name: asked.title, page }); setTimeout(closeAsk, 400); }} onClose={closeAsk} />
+                    onDates={setDates} onLonger={longer} onSend={() => { lead(asked); setTimeout(closeAsk, 400); }} onChat={() => { trackLead({ content_name: asked.title, page }); setTimeout(closeAsk, 400); }} onClose={closeAsk} />
             )}
             {seen && viewing && <Photos title={seen.title} photos={seen.photos} start={viewing.at} onClose={() => setViewing(null)} d={d} />}
 
@@ -389,10 +417,11 @@ export default function LpBooking({ rooms, whatsapp, accent, accentDark, today, 
                                             <p className="mt-2 text-[1.05rem] text-[#111]"><b>{naira(res.total)}</b> <span className="text-[#666]">for {nightsText}</span>
                                                 {res.freeRooms === 1 && <span className="ml-2 inline-block whitespace-nowrap rounded bg-[#FFE45C] px-1.5 py-0.5 align-middle text-[0.78rem] font-bold text-[#111]">Only 1 left</span>}</p>
                                         ) : r.ask && nights > 0 ? (
-                                            <p className="mt-2 text-[1.05rem] text-[#111]"><b>{naira(nights * r.price)}</b> <span className="text-[#666]">for {nightsText}</span> <span className="text-[0.85rem] text-[#888]">({naira(r.price)} a night)</span></p>
+                                            <p className="mt-2 text-[1.05rem] text-[#111]"><b>{naira(stayPrice(r, nights))}</b> <span className="text-[#666]">for {nightsText}</span> <span className="text-[0.85rem] text-[#888]">({naira(stayPrice(r, nights) / nights)} a night)</span></p>
                                         ) : (
                                             <p className="mt-2 text-[1.05rem] text-[#111]"><b>{naira(r.price)}</b> <span className="text-[#666]">a night</span></p>
                                         )}
+                                        {(() => { const m = longStay(r); return m && nights < m.nights ? <p className="mt-0.5 text-[0.85rem] text-[#666]">Staying longer? {m.nights} nights for <b className="text-[#333]">{naira(m.total)}</b>.</p> : null; })()}
                                         <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1">
                                             <button type="button" onClick={() => setViewing({ slug: r.slug, at })} className="text-[0.95rem] font-bold underline text-[#333]">See photos</button>
                                             {!shownResults && !r.ask && <button type="button" onClick={askDates} className="text-[0.95rem] font-bold underline" style={{ color: accent }}>Check my dates</button>}
@@ -435,9 +464,11 @@ export default function LpBooking({ rooms, whatsapp, accent, accentDark, today, 
                                                 {r.includes.map(t => <li key={t} className="flex gap-2"><span className="font-bold" style={{ color: accent }}>✓</span><span>{t}</span></li>)}
                                             </ul>
                                         )}
+                                        {(() => { const deal = nearDeal(r.price, nights, r.deals); return deal ? <div className="mt-4"><LongStayPush deal={deal} nights={nights} accent={accent} onTake={canStay(deal.nights) ? () => longer(deal.nights) : undefined} /></div> : null; })()}
                                         <div className={`mt-4 space-y-1 rounded-lg ${site ? 'bg-gray-50' : 'bg-[#f6f4ef]'} px-3.5 py-3 text-[0.98rem] text-[#333]`}>
                                             <p className="flex justify-between gap-3"><span>{stayText}</span><span className="shrink-0">{nightsText}</span></p>
                                             <p className="flex justify-between"><span>Room</span><span>{naira(total)}</span></p>
+                                            {total < nights * r.price && <p className="flex justify-between text-[0.9rem] font-medium text-green-700"><span>Long-stay price</span><span>You save {naira(nights * r.price - total)}</span></p>}
                                             {payOnline && <p className="flex justify-between"><span>Payment fee (Paystack)</span><span>{naira(paystackFee(total))}</span></p>}
                                             <p className={`flex justify-between border-t ${site ? 'border-gray-200' : 'border-[#e2dfd7]'} pt-1.5 font-bold text-[#111]`}><span>{payOnline ? 'You pay' : 'Total'}</span><span>{naira(payOnline ? withFee(total) : total)}</span></p>
                                         </div>
@@ -462,7 +493,7 @@ export default function LpBooking({ rooms, whatsapp, accent, accentDark, today, 
                                                     style={{ background: accent, boxShadow: lift(5) }}>
                                                     {busy ? 'Opening payment…' : `Pay ${naira(withFee(total))} securely`}
                                                 </button>
-                                                <p className="text-center text-[0.82rem] leading-snug text-[#777]">Paid through Paystack. Your room is held for 20 minutes while you pay. You get the address and your caretaker&apos;s number straight after. By paying you agree to our <a href="/terms" target="_blank" className="underline">booking terms</a>.</p>
+                                                <p className="text-center text-[0.82rem] leading-snug text-[#777]">Paid through Paystack. Your room is held for 10 minutes while you pay. You get the address and your caretaker&apos;s number straight after. By paying you agree to our <a href="/terms" target="_blank" className="underline">booking terms</a>.</p>
                                             </div>
                                         ) : (
                                             <div className="mt-4">

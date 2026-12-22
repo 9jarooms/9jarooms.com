@@ -116,7 +116,7 @@ export default function LinkCheckout(p: Props) {
                     className="flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-green-700 text-[15.5px] font-semibold text-white hover:bg-green-800 disabled:bg-gray-200 disabled:text-gray-500">
                     <Lock size={16} /> {busy ? 'Opening payment…' : `Pay ${naira(withFee(total))} securely`}
                 </button>
-                <p className="text-center text-[11.5px] text-gray-400">Paid through Paystack. The room is held for you for 20 minutes while you pay.</p>
+                <p className="text-center text-[11.5px] text-gray-400">Paid through Paystack. The room is held for you for 10 minutes while you pay.</p>
             </div>
         </div>
     );

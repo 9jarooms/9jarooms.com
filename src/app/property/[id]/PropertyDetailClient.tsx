@@ -29,7 +29,7 @@ import {
     ShieldCheck,
     Lock,
 } from 'lucide-react';
-import { emailSuggestion, phoneDigits, applyDiscount, CALENDAR_DAYS } from '@/lib/booking/limits';
+import { emailSuggestion, phoneDigits, applyDiscount, CALENDAR_DAYS, appliedRules } from '@/lib/booking/limits';
 import BookingCalendar from '@/components/BookingCalendar';
 import { trackConversion, CONVERSION_CONTACT } from '@/lib/gtag';
 import PropertyGallery from '@/components/PropertyGallery';
@@ -61,7 +61,7 @@ function getBestDiscount(rules: DiscountRule[] | null, nights: number): Discount
 function getNextDiscount(rules: DiscountRule[] | null, nights: number): DiscountRule | null {
     if (!rules || rules.length === 0 || nights <= 0) return null;
     const sorted = [...rules].sort((a, b) => a.min_nights - b.min_nights);
-    return sorted.find(r => nights < r.min_nights && r.min_nights - nights <= 3) || null;
+    return sorted.find(r => nights < r.min_nights && r.min_nights - nights <= 10) || null;
 }
 
 function formatDiscountText(rule: DiscountRule): string {
@@ -190,7 +190,8 @@ export default function PropertyDetailClient({ property, rooms, availability, un
     const subtotal = pricePerNight * nights;
 
     // Discount calculations
-    const discountRules = property.discount_rules || null;
+    // only the long-stay rules for the kind of room chosen, and only the ones the booking system applies
+    const discountRules: DiscountRule[] | null = (() => { const r = appliedRules(property.discount_rules, isApartment ? null : selectedRoom?.id) as DiscountRule[]; return r.length ? r : null; })();
     const appliedDiscount = getBestDiscount(discountRules, nights);
     const nextDiscount = getNextDiscount(discountRules, nights);
 
@@ -993,7 +994,7 @@ export default function PropertyDetailClient({ property, rooms, availability, un
                                                 className="flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-green-700 text-[15.5px] font-semibold text-white hover:bg-green-800 disabled:bg-gray-200 disabled:text-gray-500">
                                                 <Lock size={16} /> {isBooking ? 'Opening payment…' : `Pay ₦${formatPrice(withFee(payTotal))} securely`}
                                             </button>
-                                            <p className="text-center text-[11.5px] text-gray-400">Paid through Paystack. Your room is held for 20 minutes while you pay.</p>
+                                            <p className="text-center text-[11.5px] text-gray-400">Paid through Paystack. Your room is held for 10 minutes while you pay.</p>
                                         </>
                                     )}
                                 </div>

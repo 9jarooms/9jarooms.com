@@ -1,4 +1,5 @@
 import { inngest } from '../client';
+import { WEBSITE_HOLD_MINUTES } from '@/lib/booking/hold';
 import { createAdminClient } from '@/lib/supabase/server';
 import { verifyPayment } from '@/lib/paystack';
 import { confirmPaidBooking, announcePayment } from '@/lib/booking/payment-confirmed';
@@ -46,7 +47,7 @@ export const expirePendingBookings = (inngest as any).createFunction(
                     } else if (['ongoing', 'pending', 'processing', 'queued'].includes(String(st)) && !b.hold_extended_at &&
                         Date.now() - new Date(b.created_at).getTime() < 60 * 60 * 1000) {
                         // once only: a checkout left open cannot keep a room locked
-                        await supabase.from('bookings').update({ expires_at: new Date(Date.now() + 15 * 60 * 1000).toISOString(), hold_extended_at: new Date().toISOString() })
+                        await supabase.from('bookings').update({ expires_at: new Date(Date.now() + WEBSITE_HOLD_MINUTES * 60 * 1000).toISOString(), hold_extended_at: new Date().toISOString() })
                             .eq('id', b.id).eq('status', 'pending');
                         kept.push(b.id);
                     }

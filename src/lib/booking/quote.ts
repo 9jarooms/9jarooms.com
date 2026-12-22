@@ -40,7 +40,7 @@ export async function quoteRoomType(supabase: Db, roomTypeId: string, checkIn: s
         (async () => findFreeUnits(supabase, type.id, dates, web !== undefined ? web : await websiteRoomIds(supabase)))(),
     ]);
     if (!p || p.is_deleted) return null;
-    const total = applyDiscount(price.total, nights, p.discount_rules);
+    const total = applyDiscount(price.total, nights, p.discount_rules, type.id);
     const base = { propertyId: p.id, roomTypeId: type.id, nights, perNight: price.perNight, subtotal: price.total, total, freeRooms: free.length, live: !!p.is_active };
 
     if (p.minimum_stay && nights < p.minimum_stay) return { ...base, available: false, reason: 'min_stay', message: `The minimum stay here is ${p.minimum_stay} nights.` };

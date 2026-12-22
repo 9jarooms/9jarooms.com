@@ -18,7 +18,7 @@ type Db = ReturnType<typeof createAdminClient>;
 // blocks the unit before it releases itself.
 export const HOLD_MINUTES = 15;            // a staff lock unless they choose otherwise
 export const MAX_LOCK_MINUTES = 60;        // the longest staff can lock a room
-export const WEBSITE_HOLD_MINUTES = 20;    // a website guest's checkout
+export const WEBSITE_HOLD_MINUTES = 10;    // a website guest's checkout (20 until 22 Dec 2026: the owner cut it, most checkouts never pay)
 
 export function holdExpiry(now = Date.now(), minutes = HOLD_MINUTES) {
     return new Date(now + minutes * 60 * 1000);

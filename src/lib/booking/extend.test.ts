@@ -75,7 +75,7 @@ describe('extend your stay', () => {
         expect(r.stay).toMatchObject({ firstName: 'Ada', room: 'ST 1A', checkOut: OUT });
         expect(JSON.stringify(r)).not.toContain('ada@x.com');
         expect(JSON.stringify(r)).not.toContain(PHONE);
-        expect(r.freeNights).toBe(14);
+        expect(r.freeNights).toBe(30);
     });
 
     it('stops a network after 10 wrong tries, on every server (counted in the database)', async () => {

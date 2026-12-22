@@ -5,6 +5,7 @@ import { lagosToday } from '@/lib/booking/hold';
 import { addDays, CALENDAR_DAYS } from '@/lib/booking/limits';
 import { websiteRoomIds } from '@/lib/booking/website-rooms';
 import { cleanTypeName, publicTitle } from '@/lib/public-names';
+import { appliedRules, type DiscountRuleLite } from '@/lib/booking/limits';
 
 // ROOM GROUPS — how the website sells rooms (owner decision, 9 Dec 2026).
 // A guest does not pick "room R3 for ₦25k"; they pick a GROUP: "Studio in Garki, ₦35,000".
@@ -27,6 +28,7 @@ export type GroupMember = {
     live: boolean;              // the listing is on the website (false only in local preview)
     checkIn: string | null;
     checkOut: string | null;
+    deals?: DiscountRuleLite[];
 };
 
 export type RoomGroup = {
@@ -44,6 +46,7 @@ export type RoomGroup = {
     buildings: number;
     members: GroupMember[];
     live: boolean;              // at least one member can take bookings
+    deals: DiscountRuleLite[];  // long-stay rules EVERY building of the group applies (none if they differ)
 };
 
 type Preview = {
@@ -87,7 +90,7 @@ export async function loadGroups(opts: { allRooms?: boolean } = {}): Promise<Roo
 
     const { data: props } = await supabase
         .from('properties')
-        .select('id, name, area, is_active, is_deleted, merged_into, amenities, images, thumbnail, check_in_time, check_out_time, description, room_types(id, name, price_per_night, images, is_active, max_guests, description, sort_order), rooms(id, room_type_id, is_active)')
+        .select('id, name, area, is_active, is_deleted, merged_into, amenities, images, thumbnail, check_in_time, check_out_time, description, discount_rules, room_types(id, name, price_per_night, images, is_active, max_guests, description, sort_order), rooms(id, room_type_id, is_active)')
         .neq('is_deleted', true);
 
     const map = new Map<string, RoomGroup & { _amen: string[][]; _imgs: string[] }>();
@@ -110,11 +113,11 @@ export async function loadGroups(opts: { allRooms?: boolean } = {}): Promise<Roo
             if (!g) {
                 g = {
                     slug, name, area, title: publicTitle(rawName, area), rawSlug: `${slugify(rawName)}-${Math.round(price)}`, price, images: [], includes: [], summary: null,
-                    maxGuests: null, rooms: 0, buildings: 0, members: [], live: false, _amen: [], _imgs: [],
+                    maxGuests: null, rooms: 0, buildings: 0, members: [], live: false, deals: [], _amen: [], _imgs: [],
                 };
                 map.set(slug, g);
             }
-            g.members.push({ propertyId: p.id, roomTypeId: t.id, unitIds, live, checkIn: p.check_in_time, checkOut: p.check_out_time });
+            g.members.push({ propertyId: p.id, roomTypeId: t.id, unitIds, live, checkIn: p.check_in_time, checkOut: p.check_out_time, deals: appliedRules(p.discount_rules, t.id) });
             g.rooms += unitIds.length;
             g.live = g.live || live;
             g.maxGuests = Math.max(g.maxGuests || 0, Number(t.max_guests) || 0) || null;
@@ -129,6 +132,9 @@ export async function loadGroups(opts: { allRooms?: boolean } = {}): Promise<Roo
     for (const g of map.values()) {
         const extra = preview?.groups?.[g.slug];
         g.buildings = new Set(g.members.map(m => m.propertyId)).size;
+        // a long-stay price is shown only when every building a guest could be given charges it
+        const sold = g.members.filter(m => m.live), rules = sold.map(m => JSON.stringify(m.deals || []));
+        g.deals = sold.length && rules.every(r => r === rules[0]) ? (sold[0].deals || []) : [];
         g.images = extra?.images?.length ? extra.images : [...new Set(g._imgs.filter(Boolean))];
         // "What every room has" = only what EVERY building in the group lists (never promise what one lacks)
         const amen = g._amen.length ? g._amen.reduce((a, b) => a.filter(x => b.includes(x))) : [];

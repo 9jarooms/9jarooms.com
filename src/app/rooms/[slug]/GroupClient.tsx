@@ -3,13 +3,13 @@
 import { Suspense, useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 import Link from 'next/link';
-import { format } from 'date-fns';
+import { addDays, format } from 'date-fns';
 import { Check, MapPin, Phone, MessageCircle, ShieldCheck, Layers, Clock } from 'lucide-react';
 import PropertyGallery from '@/components/PropertyGallery';
 import BookingCalendar from '@/components/BookingCalendar';
 import GroupCard from '@/components/GroupCard';
 import type { RoomGroup } from '@/lib/groups';
-import { CALENDAR_DAYS } from '@/lib/booking/limits';
+import { CALENDAR_DAYS, applyDiscount, nearDeal } from '@/lib/booking/limits';
 import AreaMapLazy from '@/components/AreaMapLazy';
 import { areaInfo, distanceLine } from '@/lib/areas';
 
@@ -83,7 +83,10 @@ export default function GroupClient({ group, others, fullNights, roomNights, con
     const pick = !checking && quote?.available && quote.propertyId && quote.roomTypeId
         ? { propertyId: quote.propertyId, roomTypeId: quote.roomTypeId, live: !!quote.live } : null;
 
-    const total = pick && typeof quote?.total === 'number' ? quote.total : nights * group.price;
+    const total = pick && typeof quote?.total === 'number' ? quote.total : applyDiscount(nights * group.price, nights, group.deals);
+    // "push someone when they see they are close" (owner, 22 Dec 2026): the long-stay price a few nights away
+    const deal = nearDeal(group.price, nights, group.deals);
+    const monthly = (group.deals || [])[0];
     const bookHref = pick && checkIn && checkOut
         ? `/property/${pick.propertyId}?type=${pick.roomTypeId}&in=${format(checkIn, 'yyyy-MM-dd')}&out=${format(checkOut, 'yyyy-MM-dd')}`
         : null;
@@ -237,6 +240,17 @@ export default function GroupClient({ group, others, fullNights, roomNights, con
                                     <p className="text-[13.5px] text-red-600">{quote?.message || 'Sorry, no room of this type is free for all of those nights.'}</p>
                                 )}
                             </div>
+                        )}
+
+                        {deal && checkIn && !checking && pick && (
+                            <div className="mt-3 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-3 text-[13.5px] leading-snug text-amber-950">
+                                <p><b>{deal.now > deal.total ? `Stay ${deal.nights} nights and pay less.` : deal.now === deal.total ? `Stay ${deal.nights} nights for the same price.` : `${deal.more} more night${deal.more === 1 ? '' : 's'} gets you our ${deal.nights}-night price.`}</b>{' '}
+                                    {deal.nights} nights is ₦{deal.total.toLocaleString()} (₦{deal.perNight.toLocaleString()} a night). Your {nights} nights cost ₦{deal.now.toLocaleString()}.</p>
+                                <button type="button" onClick={() => setCheckOut(addDays(checkIn, deal.nights))} className="mt-1.5 font-semibold text-green-800 underline">Change to {deal.nights} nights</button>
+                            </div>
+                        )}
+                        {monthly && nights < monthly.min_nights && !deal && (
+                            <p className="mt-3 text-[13px] text-gray-500">Staying longer? {monthly.min_nights} nights for <b className="text-gray-800">₦{applyDiscount(group.price * monthly.min_nights, monthly.min_nights, group.deals).toLocaleString()}</b>.</p>
                         )}
 
                         {bookHref && pick?.live ? (

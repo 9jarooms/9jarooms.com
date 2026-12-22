@@ -4,7 +4,7 @@ vi.mock('@/lib/push', () => ({ pushToAdmins: vi.fn(async () => null), pushToStaf
 
 import { confirmPaidBooking } from './payment-confirmed';
 import { applyDiscount } from './quote';
-import { validDate, checkStayDates, nightsBetween, phoneDigits, emailSuggestion, ONLINE_MAX_NIGHTS } from './limits';
+import { validDate, checkStayDates, nightsBetween, phoneDigits, emailSuggestion, ONLINE_MAX_NIGHTS, nearDeal, appliedRules } from './limits';
 import { readAll } from '@/lib/supabase/read-all';
 import { pushToAdmins } from '@/lib/push';
 
@@ -140,7 +140,7 @@ describe('limits on what a request may ask for (A1-01 / A1-02)', () => {
         expect(nightsBetween('2026-12-30', '2027-01-02')).toBe(3);
     });
     it('caps a website stay and explains what to do', () => {
-        const r = checkStayDates('2026-12-14', '2027-01-14', ONLINE_MAX_NIGHTS, 'message us');
+        const r = checkStayDates('2026-12-14', '2027-06-14', ONLINE_MAX_NIGHTS, 'message us');
         expect('error' in r && r.error).toBe('message us');
         expect(checkStayDates('2026-12-14', '2026-12-14', 14)).toEqual({ error: 'Check-out must be after check-in' });
         expect(checkStayDates('2026-12-14', '2026-12-20', 14)).toEqual({ nights: 6 });
@@ -211,5 +211,42 @@ describe('website rooms: the pilot list (14 Dec)', () => {
     it('a booking link opens the booking form with the dates filled in', async () => {
         const { bookingLink } = await import('./website-rooms');
         expect(bookingLink('p1', 't1', '2026-12-20', '2026-12-22')).toMatch(/\/property\/p1\?type=t1&in=2026-12-20&out=2026-12-22$/);
+    });
+});
+
+// The monthly price online and the push toward it (owner, 22 Dec 2026)
+describe('long stays online', () => {
+    const month = [{ min_nights: 30, discount_percent: 20 }];
+    it('charges 840,000 for 30 nights of a 35,000 studio, and 28,000 a night after that', () => {
+        expect(applyDiscount(35000 * 30, 30, month)).toBe(840000);
+        expect(applyDiscount(35000 * 45, 45, month)).toBe(1260000);
+        expect(applyDiscount(35000 * 29, 29, month)).toBe(1015000);
+    });
+    it('pushes only from 10 nights before the monthly price', () => {
+        expect(nearDeal(35000, 19, month)).toBeNull();
+        expect(nearDeal(35000, 20, month)).toEqual({ nights: 30, more: 10, total: 840000, now: 700000, perNight: 28000 });
+        expect(nearDeal(35000, 30, month)).toBeNull();
+        expect(nearDeal(35000, 26, null)).toBeNull();
+    });
+    it('knows when the longer stay is cheaper or the same price', () => {
+        expect(nearDeal(35000, 24, month)).toMatchObject({ total: 840000, now: 840000, more: 6 });
+        expect(nearDeal(35000, 27, month)).toMatchObject({ total: 840000, now: 945000, more: 3 });
+    });
+    it('shows only rules the booking system really applies', () => {
+        expect(appliedRules([{ min_nights: 30, fixed_total: 650000 }, { min_nights: 7, amount_off_per_night: 3000 }])).toEqual([]);
+        expect(appliedRules([{ min_nights: 30, discount_percent: 20 }])).toEqual(month);
+        expect(appliedRules(null)).toEqual([]);
+    });
+    it('keeps a rule for named room kinds away from every other kind', () => {
+        const studios = [{ min_nights: 30, discount_percent: 20, room_type_ids: ['studio'] }];
+        expect(applyDiscount(35000 * 30, 30, studios, 'studio')).toBe(840000);
+        expect(applyDiscount(30000 * 30, 30, studios, 'small-studio')).toBe(900000);
+        expect(applyDiscount(30000 * 30, 30, studios)).toBe(900000);
+        expect(appliedRules(studios, 'small-studio')).toEqual([]);
+        expect(appliedRules(studios, 'studio')).toEqual([{ min_nights: 30, discount_percent: 20 }]);
+        expect(nearDeal(35000, 26, appliedRules(studios, 'studio'))).toMatchObject({ total: 840000 });
+    });
+    it('lets a website guest book a month', () => {
+        expect(checkStayDates('2026-12-23', '2027-01-22', ONLINE_MAX_NIGHTS)).toEqual({ nights: 30 });
     });
 });

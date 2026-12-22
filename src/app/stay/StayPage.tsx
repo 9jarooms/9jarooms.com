@@ -6,7 +6,7 @@ import { loadGroups } from '@/lib/groups';
 import { readAllIn } from '@/lib/supabase/read-all';
 import { isBlockedSlot } from '@/lib/booking/room-types';
 import { lagosToday, overstayRooms } from '@/lib/booking/hold';
-import { CALENDAR_DAYS, addDays } from '@/lib/booking/limits';
+import { CALENDAR_DAYS, addDays, applyDiscount } from '@/lib/booking/limits';
 import { onlineBookingOpen } from '@/lib/booking/quote';
 import Header from '@/components/Header';
 import Footer from '@/components/Footer';
@@ -127,6 +127,7 @@ export default async function StayPage({ mode, site = false, only, tag }: { mode
                 photos: pics.length ? pics.slice(0, 16) : [fallback],
                 kind: studio ? 'Private studio. Your own kitchenette and bathroom.' : 'Your own room. The kitchen and sitting area are shared.',
                 includes: g.includes?.length ? g.includes : studio ? STUDIO_INCLUDES : [],
+                deals: g.deals,
             };
             // two room types that are the same thing to a guest (same area, same kind, same price, both asked
             // for on WhatsApp, e.g. Kaura's "Room with Balcony" and "Room with Big Balcony") show as one card
@@ -150,6 +151,14 @@ export default async function StayPage({ mode, site = false, only, tag }: { mode
     const wa = waLink(whatsapp, `Hi 9jaRooms, I have a question about your rooms in Abuja. (Ref: ${refCode})`);
     const cta = book ? 'Check my dates and book' : 'See the rooms';
     const ctaSub = book ? 'See every room that is free and pay here in two minutes.' : 'Choose a room and tell us your dates. It goes to us on WhatsApp, already typed in.';
+    // the monthly price, where a room has one (owner, 22 Dec 2026: 30 nights in a ₦35,000 studio is ₦840,000)
+    const monthRoom = rooms.find(r => r.deals?.length);
+    const monthRule = monthRoom?.deals?.[0];
+    const monthTotal = monthRoom && monthRule ? applyDiscount(monthRoom.price * monthRule.min_nights, monthRule.min_nights, monthRoom.deals) : 0;
+    const monthLine = monthRoom && monthRule && monthTotal
+        ? ` A long stay costs less: the ${monthRoom.title} is ${naira(monthTotal)} for ${monthRule.min_nights} nights, which is ${naira(monthTotal / monthRule.min_nights)} a night instead of ${naira(monthRoom.price)}.`
+        : ' Ask us on WhatsApp for the price of a long stay.';
+
 
     const COMPARE: [string, string][] = [
         ['₦50,000 or more a night', `From ${FROM} a night`],
@@ -183,7 +192,7 @@ export default async function StayPage({ mode, site = false, only, tag }: { mode
             : ['How do I pay?', 'Tap “Book on WhatsApp” on the room you like and pick your dates. Your message is typed in for you, so you just press send. We confirm the room is free and send you a payment link. The room is yours once you pay.'],
         ...(book ? [['Can I book a room for today?', 'Not online. Online booking starts from tomorrow. If you need a room today, message us on WhatsApp and we will check which rooms are free.'] as [string, string]] : []),
         ['Does picking dates hold the room for me?', 'No. A room is held only when it is paid for. If two people want the same dates, the first to pay gets it.'],
-        ['Can I stay for a few weeks or a month?', 'Yes. Message us on WhatsApp and we will give you the price for a long stay.'],
+        ['Can I stay for a few weeks or a month?', (book ? 'Yes, for as long as you like. Pick your dates on this page and pay online.' : 'Yes, for as long as you like. Send us your dates on WhatsApp.') + monthLine],
         ['I would rather talk to someone first.', 'No problem. Tap any WhatsApp link on this page and ask us anything.'],
     ];
 
