@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { browserOf } from '@/lib/meta-capi';
 import { createAdminClient, createSessionClient } from '@/lib/supabase/server';
+import { caretakerBuildings, inScope, NOT_YOURS } from '@/lib/auth/scope';
 import { initializePayment, generateReference } from '@/lib/paystack';
 import { withFee, paystackFee } from '@/lib/booking/paystack-fee';
 import { z } from 'zod';
@@ -291,15 +292,17 @@ export async function POST(request: NextRequest) {
 
             // Manual bookings: CRM roles and caretakers (who take walk-in /
             // phone bookings from the Today screen).
-            const { data: staffRole } = await supabase
+            const { data: staffRoles } = await supabase
                 .from('user_roles')
                 .select('role')
                 .eq('user_id', user.id)
-                .in('role', ['admin', 'customer_rep', 'caretaker'])
-                .limit(1)
-                .maybeSingle();
+                .in('role', ['admin', 'customer_rep', 'caretaker']);
 
-            if (staffRole) {
+            if (staffRoles?.length) {
+                // a caretaker books only in their own buildings (the room is checked against propertyId below)
+                if (staffRoles.every(r => r.role === 'caretaker') && !inScope(await caretakerBuildings(supabase, user.id), propertyId)) {
+                    return NextResponse.json({ error: NOT_YOURS }, { status: 403 });
+                }
                 isInternalBooking = true;
             } else {
                 console.warn(`Unauthorized manual booking attempt by ${user.id}`);
@@ -446,10 +449,13 @@ export async function POST(request: NextRequest) {
             const { data: mine } = await supabase.from('user_roles').select('role').eq('user_id', user.id).in('role', ['admin', 'customer_rep']).limit(1).maybeSingle();
             if (!mine) return NextResponse.json({ error: 'Viewings are handed over by customer reps' }, { status: 403 });
             // whoever shows the room: a caretaker or another rep, never the person holding it
-            const { data: ct } = body.viewing.caretakerId === user.id ? { data: null } : await supabase.from('user_roles').select('role').eq('user_id', body.viewing.caretakerId).in('role', ['caretaker', 'customer_rep']).limit(1).maybeSingle();
+            const { data: ct } = body.viewing.caretakerId === user.id ? { data: null } : await supabase.from('user_roles').select('role').eq('user_id', body.viewing.caretakerId).in('role', ['caretaker', 'customer_rep']);
             const { data: ctUser } = await supabase.auth.admin.getUserById(body.viewing.caretakerId);
-            if (!ct || !ctUser?.user || (ctUser.user.banned_until && new Date(ctUser.user.banned_until).getTime() > Date.now())) {
+            if (!ct?.length || !ctUser?.user || (ctUser.user.banned_until && new Date(ctUser.user.banned_until).getTime() > Date.now())) {
                 return NextResponse.json({ error: 'Pick who will show the room (not yourself)' }, { status: 400 });
+            }
+            if (ct.every(r => r.role === 'caretaker') && !inScope(await caretakerBuildings(supabase, body.viewing.caretakerId), propertyId)) {
+                return NextResponse.json({ error: 'That caretaker does not look after this building. Pick someone else.' }, { status: 400 });
             }
             if (!(guestPhone || '').replace(/\D/g, '').match(/\d{10}$/)) return NextResponse.json({ error: "Enter the guest's phone number, so whoever shows the room can call them" }, { status: 400 });
             const { count: open } = await supabase.from('bookings').select('id', { count: 'exact', head: true })

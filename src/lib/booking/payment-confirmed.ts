@@ -388,7 +388,7 @@ export async function alertGuestEmailNotSent(supabase: Db, booking: any, result:
     if (result.sent) return;
     try {
         const { pushToStaff } = await import('@/lib/push');
-        await pushToStaff(supabase, {
+        await pushToStaff(supabase, booking.property_id, {
             title: 'Send the address on WhatsApp',
             body: `${booking.guest_name}${booking.guest_phone ? ` (${booking.guest_phone})` : ''} paid online, but the confirmation email did not go (${result.reason || 'unknown'}). Send them the address now.`,
             tag: `address-${booking.id}`, url: '/dashboard',

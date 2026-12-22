@@ -8,7 +8,7 @@ const PUSH_HOST = /^https:\/\/([a-z0-9.-]+\.)?(googleapis\.com|mozilla\.com|push
 const schema = z.object({ endpoint: z.string().url().max(1000).regex(PUSH_HOST), keys: z.object({ p256dh: z.string().max(300), auth: z.string().max(100) }) });
 
 export async function POST(request: NextRequest) {
-    const auth = await requireCrm();
+    const auth = await requireCrm({ caretakers: true });
     if ('error' in auth) return NextResponse.json({ error: auth.error }, { status: auth.status });
     const parsed = schema.safeParse(await request.json());
     if (!parsed.success) return NextResponse.json({ error: 'Invalid subscription' }, { status: 400 });
@@ -22,7 +22,7 @@ export async function POST(request: NextRequest) {
 }
 
 export async function DELETE(request: NextRequest) {
-    const auth = await requireCrm();
+    const auth = await requireCrm({ caretakers: true });
     if ('error' in auth) return NextResponse.json({ error: auth.error }, { status: auth.status });
     const endpoint = new URL(request.url).searchParams.get('endpoint') || '';
     await auth.adminClient!.from('push_subscriptions').delete().eq('endpoint', endpoint).eq('user_id', auth.user!.id);

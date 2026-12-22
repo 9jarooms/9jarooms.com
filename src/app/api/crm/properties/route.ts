@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { requireCrm } from '@/lib/auth/require-crm';
+import { inScope, NOT_YOURS } from '@/lib/auth/scope';
 import { audit, logPrice } from '@/lib/booking/crm-ops';
 import { pushToAdmins } from '@/lib/push';
 import { ownImage } from '@/lib/own-image';
@@ -169,13 +170,14 @@ const patchSchema = z.object({
 });
 
 export async function PATCH(request: NextRequest) {
-    const auth = await requireCrm();
+    const auth = await requireCrm({ caretakers: true });
     if ('error' in auth) return NextResponse.json({ error: auth.error }, { status: auth.status });
     const supabase = auth.adminClient!;
 
     const parsed = patchSchema.safeParse(await request.json());
     if (!parsed.success) return NextResponse.json({ error: 'Invalid input' }, { status: 400 });
     const body = parsed.data;
+    if (!inScope(auth.propertyIds, body.propertyId)) return NextResponse.json({ error: NOT_YOURS }, { status: 403 });
 
     // price and live-on-the-website changes leave a trail and tell the owner
     const { data: before } = await supabase.from('properties').select('name, address, is_active, price_per_night, whole_apartment_price, two_bed_price').eq('id', body.propertyId).single();

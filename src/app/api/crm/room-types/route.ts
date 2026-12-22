@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { requireCrm } from '@/lib/auth/require-crm';
+import { inScope, NOT_YOURS } from '@/lib/auth/scope';
 import { audit, logPrice } from '@/lib/booking/crm-ops';
 import { ownImage } from '@/lib/own-image';
 import { z } from 'zod';
@@ -15,7 +16,7 @@ const patchSchema = z.object({
 
 // Update a room type (photos, name, price)
 export async function PATCH(request: NextRequest) {
-    const auth = await requireCrm();
+    const auth = await requireCrm({ caretakers: true });
     if ('error' in auth) return NextResponse.json({ error: auth.error }, { status: auth.status });
     const supabase = auth.adminClient!;
 
@@ -30,7 +31,8 @@ export async function PATCH(request: NextRequest) {
     if (body.images !== undefined) update.images = body.images;
     if (body.isActive !== undefined) update.is_active = body.isActive;
 
-    const { data: before } = await supabase.from('room_types').select('name, price_per_night, is_active').eq('id', body.roomTypeId).single();
+    const { data: before } = await supabase.from('room_types').select('property_id, name, price_per_night, is_active').eq('id', body.roomTypeId).single();
+    if (!inScope(auth.propertyIds, before?.property_id)) return NextResponse.json({ error: NOT_YOURS }, { status: 403 });
     const { error } = await supabase.from('room_types').update(update).eq('id', body.roomTypeId);
     if (error) return NextResponse.json({ error: error.message }, { status: 500 });
     if (before && body.pricePerNight !== undefined) await logPrice(supabase, auth.user!.id, before.name, Number(before.price_per_night), body.pricePerNight);

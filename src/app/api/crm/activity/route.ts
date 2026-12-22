@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { requireCrm } from '@/lib/auth/require-crm';
+import { inScope } from '@/lib/auth/scope';
 import { staffDirectory, displayName } from '@/lib/staff-names';
 
 // Everything that happened, newest first: bookings and locks made, money in and out, check-ins and
@@ -10,24 +11,31 @@ export interface ActivityEvent {
     by?: string | null;   // the staff user who did it (so their own phone does not alert them)
 }
 
-const BOOKING = 'id, guest_name, status, total_amount, booking_source, check_in, check_out, nights, created_at, created_by, client_ip, viewing_with, checked_in_at, checked_out_at, expires_at, room:rooms(unit_code, name), property:properties(name)';
+const BOOKING = 'id, property_id, guest_name, status, total_amount, booking_source, check_in, check_out, nights, created_at, created_by, client_ip, viewing_with, checked_in_at, checked_out_at, expires_at, room:rooms(unit_code, name), property:properties(name)';
 
 export async function GET(request: NextRequest) {
-    const auth = await requireCrm();
+    const auth = await requireCrm({ caretakers: true });
     if ('error' in auth) return NextResponse.json({ error: auth.error }, { status: auth.status });
     const supabase = auth.adminClient!;
     const days = Math.min(Math.max(Number(new URL(request.url).searchParams.get('days')) || 3, 1), 31);
     const since = new Date(Date.now() - days * 86_400_000).toISOString();
 
-    const [made, ins, outs, pays, log, lapsed, dir] = await Promise.all([
-        supabase.from('bookings').select(BOOKING).gte('created_at', since).order('created_at', { ascending: false }).limit(400),
-        supabase.from('bookings').select(BOOKING).gte('checked_in_at', since).limit(400),
-        supabase.from('bookings').select(BOOKING).gte('checked_out_at', since).limit(400),
+    // a caretaker sees what happened in their own buildings only
+    const scope = auth.propertyIds;
+    const bookings = () => { const q = supabase.from('bookings').select(BOOKING); return scope ? q.in('property_id', scope) : q; };
+    const [made, ins, outs, allPays, allLog, lapsed, dir] = await Promise.all([
+        bookings().gte('created_at', since).order('created_at', { ascending: false }).limit(400),
+        bookings().gte('checked_in_at', since).limit(400),
+        bookings().gte('checked_out_at', since).limit(400),
         supabase.from('booking_payments').select(`id, amount, method, reference, paystack_reference, created_at, recorded_by, note, booking:bookings(${BOOKING})`).gte('created_at', since).limit(600),
         supabase.from('audit_log').select(`id, at, actor, action, detail, booking:bookings(${BOOKING})`).neq('action', 'web_visit').gte('at', since).order('at', { ascending: false }).limit(600),
-        supabase.from('bookings').select(BOOKING).eq('status', 'expired').gte('expires_at', since).limit(200),
+        bookings().eq('status', 'expired').gte('expires_at', since).limit(200),
         staffDirectory(supabase),
     ]);
+
+    // (changes that are not about one booking, such as prices, name no building: reps and admins only)
+    const mine = (rows: any[] | null) => (rows || []).filter(r => !scope || (!!r.booking && inScope(scope, r.booking.property_id)));
+    const pays = { data: mine(allPays.data) }, log = { data: mine(allLog.data) };
 
     const who = (id: string | null | undefined, fallback = 'Website guest') => id ? displayName(dir.byId.get(id)) : fallback;
     const where = (b: any) => b ? `${b.room?.unit_code || b.room?.name || ''}${b.property?.name ? `, ${b.property.name}` : ''}` : '';

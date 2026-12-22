@@ -25,6 +25,7 @@ import { POST as book } from '@/app/api/bookings/route';
 import { POST as makeLink, GET as listLinks } from '@/app/api/ops/booking-links/route';
 import { GET as openLink } from '@/app/b/[code]/route';
 import { confirmPaidBooking } from './payment-confirmed';
+import { requireCrm } from '@/lib/auth/require-crm';
 import { findLink, roomStates, newLinkCode, CODE_RE } from './booking-links';
 import { lagosToday } from './hold';
 import { paystackFee, withFee, roomMoney, FEE_RATE, FEE_FLAT, FEE_CAP } from './paystack-fee';
@@ -36,11 +37,11 @@ const IN = addDays(lagosToday(), 5), OUT = addDays(lagosToday(), 7);
 
 function seed(rooms = 1, over: Record<string, any[]> = {}) {
     return fakeDb({
-        properties: [{ id: P, name: 'Area 3', area: 'Garki', address: '1 Test Street', is_active: true, is_deleted: false, discount_rules: null, minimum_stay: null }],
+        properties: [{ id: P, name: 'Area 3', area: 'Garki', address: '1 Test Street', is_active: true, is_deleted: false, discount_rules: null, minimum_stay: null, caretaker_id: 'musa' }],
         room_types: [{ id: T, property_id: P, name: 'Studio', price_per_night: 35000, is_active: true }],
         rooms: Array.from({ length: rooms }, (_, i) => ({ id: R(i + 1), unit_code: `ST ${i + 1}A`, name: 'r', property_id: P, room_type_id: T, is_active: true })),
         site_settings: [{ key: 'website_rooms', value: { roomIds: Array.from({ length: rooms }, (_, i) => R(i + 1)) } }, { key: 'online_booking', value: { enabled: true } }],
-        user_roles: [{ user_id: 'musa', role: 'caretaker' }, { user_id: 'ada', role: 'customer_rep' }, { user_id: 'boss', role: 'admin' }],
+        user_roles: [{ user_id: 'musa', role: 'caretaker' }, { user_id: 'ada', role: 'customer_rep' }, { user_id: 'boss', role: 'admin' }, { user_id: 'zed', role: 'caretaker' }],
         availability: [], bookings: [], booking_rooms: [], booking_payments: [], transactions: [], audit_log: [], price_overrides: [],
         ...over,
     });
@@ -113,6 +114,50 @@ describe('two guests at the same moment', () => {
         expect((await guest()).status).toBe(200);
         expect((await guest({ checkIn: addDays(IN, 1), checkOut: addDays(OUT, 1) })).status).not.toBe(200);
         expect((await guest({ checkIn: OUT, checkOut: addDays(OUT, 1) })).status).toBe(200);   // check-out day is free for the next guest
+    });
+});
+
+describe('a caretaker works in their own buildings only', () => {
+    const byHand = (who: string, extra: Record<string, unknown> = {}) => {
+        staff = { id: who };
+        return book(json('/api/bookings', { propertyId: P, roomId: R(1), guestName: 'Walk in', guestPhone: '08031112222', checkIn: IN, checkOut: OUT, isManualBooking: true, ...extra }, { 'x-forwarded-for': `10.9.${++guestNo % 250}.1` })).finally(() => { staff = null; });
+    };
+    // no website rooms here, so staff book by hand
+    const staffRooms = () => seed(1, { site_settings: [{ key: 'online_booking', value: { enabled: true } }] });
+    it('no booking link for someone else\'s building, and its rooms are not listed', async () => {
+        db = seed(1);
+        const r = await link('zed');
+        expect(r.status).toBe(403);
+        expect(r.error).toMatch(/not one of yours/);
+        expect(db.tables.audit_log).toHaveLength(0);
+        const list = async (who: string) => { staff = { id: who }; const x = await (await listLinks(new NextRequest(`http://localhost:3000/api/ops/booking-links?in=${IN}&out=${OUT}`))).json(); staff = null; return x.rooms.length; };
+        expect(await list('zed')).toBe(0);
+        expect(await list('musa')).toBe(1);
+        expect(await list('ada')).toBe(1);
+    });
+    it('no booking by hand in someone else\'s building; their own and a rep\'s go through', async () => {
+        db = staffRooms();
+        expect((await byHand('zed')).status).toBe(403);
+        expect(db.tables.bookings).toHaveLength(0);
+        expect((await byHand('musa')).status).toBe(200);
+        db = staffRooms();
+        expect((await byHand('ada')).status).toBe(200);
+    });
+    it('naming their own building does not get them a room in another', async () => {
+        const mine = '44444444-4444-4444-8444-444444444444';
+        db = staffRooms();
+        db.tables.properties.push({ id: mine, name: 'Zed House', is_active: true, is_deleted: false, caretaker_id: 'zed' });
+        expect((await byHand('zed', { propertyId: mine })).status).toBe(400);
+        expect(db.tables.bookings).toHaveLength(0);
+    });
+    it('the console is for reps and admins; routes that let caretakers in give them their buildings', async () => {
+        db = seed(1);
+        const as = async (who: string, o?: { caretakers?: boolean }) => { staff = { id: who }; const r = await requireCrm(o); staff = null; return r; };
+        expect((await as('musa')).status).toBe(403);
+        expect((await as('musa', { caretakers: true })).propertyIds).toEqual([P]);
+        expect((await as('zed', { caretakers: true })).propertyIds).toEqual([]);
+        expect((await as('ada')).propertyIds).toBeNull();
+        expect((await as('boss')).propertyIds).toBeNull();
     });
 });
 

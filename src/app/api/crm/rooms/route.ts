@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { requireCrm } from '@/lib/auth/require-crm';
+import { inScope, NOT_YOURS } from '@/lib/auth/scope';
 import { audit, logPrice, updateBooking } from '@/lib/booking/crm-ops';
 import { claimDates, stayDates, overstayRooms, roomsOfBooking } from '@/lib/booking/hold';
 import { pushToAdmins } from '@/lib/push';
@@ -9,11 +10,11 @@ import { websiteRoomIds } from '@/lib/booking/website-rooms';
 
 // Every property staff operate, with its units and groups (room types), for the "Rooms & prices" screen.
 export async function GET() {
-    const auth = await requireCrm();
+    const auth = await requireCrm({ caretakers: true });
     if ('error' in auth) return NextResponse.json({ error: auth.error }, { status: auth.status });
     const supabase = auth.adminClient!;
     const inv = await operatedInventory(supabase);
-    const props = inv.properties, units = inv.units, types = inv.types;
+    const props = inv.properties.filter(p => inScope(auth.propertyIds, p.id)), units = inv.units, types = inv.types;
     const full = props.map(p => ({ id: p.id, images: p.images }));
     const natural = (a: string, b: string) => a.localeCompare(b, 'en', { numeric: true, sensitivity: 'base' });
     return NextResponse.json({
@@ -44,12 +45,13 @@ const addSchema = z.object({
 }).refine(b => b.roomTypeId || b.pricePerNight, { message: 'Pick a group, or give the price per night' });
 
 export async function POST(request: NextRequest) {
-    const auth = await requireCrm();
+    const auth = await requireCrm({ caretakers: true });
     if ('error' in auth) return NextResponse.json({ error: auth.error }, { status: auth.status });
     const supabase = auth.adminClient!;
     const parsed = addSchema.safeParse(await request.json());
     if (!parsed.success) return NextResponse.json({ error: parsed.error.issues[0]?.message || 'Invalid input' }, { status: 400 });
     const { propertyId, roomTypeId, pricePerNight } = parsed.data;
+    if (!inScope(auth.propertyIds, propertyId)) return NextResponse.json({ error: NOT_YOURS }, { status: 403 });
     const codes = [...new Set(parsed.data.codes.map(c => c.toUpperCase().replace(/\s+/g, ' ')))];
 
     const { data: prop } = await supabase.from('properties').select('id, name, max_guests').eq('id', propertyId).eq('is_deleted', false).single();
@@ -100,7 +102,7 @@ export async function POST(request: NextRequest) {
 // checked and logged like any other), then the room is removed. Groups left empty are tidied away.
 // ------------------------------------------------------------------
 export async function DELETE(request: NextRequest) {
-    const auth = await requireCrm();
+    const auth = await requireCrm({ caretakers: true });
     if ('error' in auth) return NextResponse.json({ error: auth.error }, { status: auth.status });
     const supabase = auth.adminClient!;
     const body = await request.json().catch(() => ({}));
@@ -114,7 +116,8 @@ export async function DELETE(request: NextRequest) {
     }
 
     const today = new Date(Date.now() + 60 * 60 * 1000).toISOString().slice(0, 10);   // Lagos
-    const { data: rooms } = await supabase.from('rooms').select('id, unit_code, name, room_type_id').in('id', ids.data);
+    const { data: rooms } = await supabase.from('rooms').select('id, unit_code, name, room_type_id, property_id').in('id', ids.data);
+    if (auth.propertyIds && (rooms || []).some(r => !inScope(auth.propertyIds, r.property_id))) return NextResponse.json({ error: NOT_YOURS }, { status: 403 });
     const { data: live } = await supabase.from('bookings').select('id, room_id, guest_name, check_in, check_out, property_id, status')
         .in('room_id', ids.data).in('status', ['pending', 'confirmed', 'paid', 'checked_in']).gte('check_out', today);
     // rooms locked inside a whole-flat booking count too

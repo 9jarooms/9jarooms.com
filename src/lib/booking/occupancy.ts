@@ -50,16 +50,16 @@ export async function operatedProperties(supabase: Db) {
     return (await operatedInventory(supabase)).properties;
 }
 
-export async function dailyLog(supabase: Db, date: string, propertyId?: string | null) {
+export async function dailyLog(supabase: Db, date: string, propertyId?: string | null, scope: string[] | null = null) {
     const inv = await operatedInventory(supabase);
-    let props = inv.properties;
+    let props = inv.properties.filter(p => !scope || scope.includes(p.id));   // a caretaker's own buildings
     if (propertyId && propertyId !== 'all') props = props.filter(p => p.id === propertyId);
     const ids = props.map(p => p.id);
     if (!ids.length) return { date, properties: [], future: [], owing: [], totals: { units: 0, occupied: 0, revenueToday: 0, owing: 0 } };
 
-    const scope = new Set(ids);
-    const units = inv.units.filter(u => scope.has(u.property_id));
-    const types = inv.types.filter(t => scope.has(t.property_id));
+    const shown = new Set(ids);
+    const units = inv.units.filter(u => shown.has(u.property_id));
+    const types = inv.types.filter(t => shown.has(t.property_id));
     const unitIds = (units || []).map(u => u.id);
     const typeName = new Map((types || []).map(t => [t.id, t.name] as const));
     const cols = 'id, room_id, property_id, guest_name, guest_phone, check_in, check_out, nights, price_per_night, total_amount, status, booking_source, expires_at';

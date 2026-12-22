@@ -1,8 +1,11 @@
 import { createServerClient, createAdminClient } from '@/lib/supabase/server';
+import { caretakerBuildings, type Scope } from './scope';
 
-// Guard for the CRM: admins, customer reps and caretakers (caretakers run the properties end to end).
-// Returns { user, adminClient } on success, { error, status } otherwise.
-export async function requireCrm() {
+// Guard for the CRM: admins and customer reps. The console covers every building, so caretakers are kept
+// out unless the route says `caretakers: true`; such a route must keep to `propertyIds` (their own
+// buildings; null = every building) in everything it reads and changes.
+// Returns { user, adminClient, role, propertyIds } on success, { error, status } otherwise.
+export async function requireCrm(opts: { caretakers?: boolean } = {}) {
     const sessionClient = await createServerClient();
 
     const { data: { user }, error: authError } = await sessionClient.auth.getUser();
@@ -23,5 +26,10 @@ export async function requireCrm() {
         return { error: 'Forbidden: CRM access required', status: 403 };
     }
 
-    return { user, adminClient, role: roleData.role as 'admin' | 'customer_rep' | 'caretaker' };
+    if (roleData.role === 'caretaker' && !opts.caretakers) {
+        return { error: 'This is for customer reps and admins. Ask one of them.', status: 403 };
+    }
+
+    const propertyIds: Scope = roleData.role === 'caretaker' ? await caretakerBuildings(adminClient, user.id) : null;
+    return { user, adminClient, role: roleData.role as 'admin' | 'customer_rep' | 'caretaker', propertyIds };
 }

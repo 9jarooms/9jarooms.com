@@ -4,7 +4,7 @@ import { requireCrm } from '@/lib/auth/require-crm';
 
 // "Send me a test notification": to every device of the signed-in person.
 export async function POST() {
-    const auth = await requireCrm();
+    const auth = await requireCrm({ caretakers: true });
     if ('error' in auth) return NextResponse.json({ error: auth.error }, { status: auth.status });
     const pub = process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY, priv = process.env.VAPID_PRIVATE_KEY;
     if (!pub || !priv) return NextResponse.json({ error: 'Notifications are not set up on the server' }, { status: 500 });

@@ -160,8 +160,12 @@ export async function GET(request: NextRequest) {
 async function caretakers(supabase: any) {
     const dir = await staffDirectory(supabase);
     const ids = [...new Set(dir.roles.filter((r: any) => r.role === 'caretaker' || r.role === 'customer_rep').map((r: any) => r.user_id))] as string[];
+    // a caretaker only opens bookings in their own buildings, so a viewing elsewhere is not theirs to take
+    const reps = new Set(dir.roles.filter((r: any) => r.role === 'customer_rep').map((r: any) => r.user_id));
+    const { data: looked } = await supabase.from('properties').select('id, caretaker_id').not('caretaker_id', 'is', null).eq('is_deleted', false);
+    const buildings = (id: string) => reps.has(id) ? undefined : (looked || []).filter((p: any) => p.caretaker_id === id).map((p: any) => p.id as string);
     return ids.map(id => dir.byId.get(id)).filter((u: any) => u && !(u.banned_until && new Date(u.banned_until).getTime() > Date.now()))
-        .map((u: any) => ({ id: u.id, name: displayName(u) })).sort((a, b) => a.name.localeCompare(b.name));
+        .map((u: any) => ({ id: u.id, name: displayName(u), buildings: buildings(u.id) })).sort((a, b) => a.name.localeCompare(b.name));
 }
 
 // Money to give back: any booking (cancelled ones included) where more was received than the stay costs.

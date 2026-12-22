@@ -38,7 +38,7 @@ export function checkoutMinutes(text: unknown): number {
 // minutes after midnight in Lagos (UTC+1, no daylight saving)
 export const lagosMinutesNow = (now = new Date()) => ((now.getUTCHours() + 1) % 24) * 60 + now.getUTCMinutes();
 
-type Due = { id: string; room_id: string; guest_name: string; check_out: string; property: { name?: string | null; check_out_time?: string | null } | null; room: { unit_code?: string | null; name?: string | null } | null };
+type Due = { id: string; room_id: string; property_id: string; guest_name: string; check_out: string; property: { name?: string | null; check_out_time?: string | null } | null; room: { unit_code?: string | null; name?: string | null } | null };
 
 // which of today's departures are due now: website rooms only, past the building's check-out time
 export function dueNow(rows: Due[], web: Set<string>, roomsOf: Map<string, string[]>, minutesNow: number): Due[] {
@@ -54,7 +54,7 @@ export async function autoCheckoutWebsiteRooms(supabase: Db, now = new Date()): 
     const today = lagosToday();
     if (today < AUTO_CHECKOUT_FROM) return 0;
     const { data } = await supabase.from('bookings')
-        .select('id, room_id, guest_name, check_out, property:properties(name, check_out_time), room:rooms(unit_code, name)')
+        .select('id, room_id, property_id, guest_name, check_out, property:properties(name, check_out_time), room:rooms(unit_code, name)')
         .eq('status', 'checked_in').eq('check_out', today).limit(200);
     const rows = (data || []) as unknown as Due[];
     if (!rows.length) return 0;
@@ -69,7 +69,7 @@ export async function autoCheckoutWebsiteRooms(supabase: Db, now = new Date()): 
         if (ext) {
             if (await handOverToExtension(supabase, { id: b.id, status: 'checked_in' }, ext, now)) {
                 const where = `${b.room?.unit_code || b.room?.name || ''}${b.property?.name ? `, ${b.property.name}` : ''}`;
-                await pushToStaff(supabase, {
+                await pushToStaff(supabase, b.property_id, {
                     title: 'Guest staying on (extended online)',
                     body: `${b.guest_name} · ${where}: paid to stay until ${ext.check_out}. Nothing to do: they are checked in on the new booking.`,
                     url: '/dashboard', tag: `auto-checkout-${b.id}`,
@@ -86,7 +86,7 @@ export async function autoCheckoutWebsiteRooms(supabase: Db, now = new Date()): 
         await supabase.from('availability').delete().eq('booking_id', b.id).gte('date', today);
         await audit(supabase, null, b.id, 'auto_checkout', { check_out: today });
         const where = `${b.room?.unit_code || b.room?.name || ''}${b.property?.name ? `, ${b.property.name}` : ''}`;
-        await pushToStaff(supabase, {
+        await pushToStaff(supabase, b.property_id, {
             title: 'Checked out automatically',
             body: `${b.guest_name} · ${where}. The room is back on the website. Still staying? They can extend online: tap Extend in the app to get their link.`,
             url: '/dashboard', tag: `auto-checkout-${b.id}`,

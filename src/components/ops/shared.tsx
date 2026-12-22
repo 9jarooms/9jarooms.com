@@ -41,7 +41,7 @@ export interface OpsToday {
     clashes?: { key: string; kind: 'two_guests' | 'not_held'; text: string; bookingIds: string[] }[];
     serverNow?: number;
     me?: string;
-    caretakers?: { id: string; name: string }[];
+    caretakers?: { id: string; name: string; buildings?: string[] }[];   // buildings: a caretaker's own (reps show any)
     websiteUnits?: string[];    // sold only on the website: staff send a booking link instead
 }
 export type UnitKind = 'free' | 'occupied' | 'arriving' | 'cleaning' | 'maintenance';

@@ -4,7 +4,7 @@ import { commissionMonth, currentMonth, isMonth, COMMISSION_RATE, MONTHLY_CAP, S
 
 // "My earnings": the signed-in staff member's commission for a month.
 export async function GET(request: NextRequest) {
-    const auth = await requireCrm();
+    const auth = await requireCrm({ caretakers: true });
     if ('error' in auth) return NextResponse.json({ error: auth.error }, { status: auth.status });
     const m = new URL(request.url).searchParams.get('month');
     const month = isMonth(m) ? m : currentMonth();

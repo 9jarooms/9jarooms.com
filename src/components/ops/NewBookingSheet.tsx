@@ -427,7 +427,7 @@ export default function NewBookingSheet({ data, preset, onClose, onCreated, onRe
             {viewing && (
                 <>
                     <Field label="Who shows the room?" hint="They see it on their Today screen and get a notification. If the guest pays, the commission is shared 50/50.">
-                        <Chips options={showers.map(c => ({ value: c.id, label: c.name }))} value={viewer} onChange={setViewer} />
+                        <Chips options={showers.filter(c => !c.buildings || (!!unit?.property_id && c.buildings.includes(unit.property_id))).map(c => ({ value: c.id, label: c.name }))} value={viewer} onChange={setViewer} />
                     </Field>
                     <Field label="Hold the room for" hint="24 hours at most. It frees itself when the time is up, or when the caretaker releases it.">
                         <Chips options={[3, 6, 12, 24].map(h => ({ value: String(h), label: `${h} h` }))} value={String(viewHours)} onChange={v => setViewHours(Number(v))} />

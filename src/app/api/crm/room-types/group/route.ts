@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { requireCrm } from '@/lib/auth/require-crm';
+import { inScope, NOT_YOURS } from '@/lib/auth/scope';
 import { audit, logPrice } from '@/lib/booking/crm-ops';
 import { pushToAdmins } from '@/lib/push';
 import { z } from 'zod';
@@ -17,13 +18,14 @@ const schema = z.object({
 }).refine(b => b.roomTypeId || (b.name && b.pricePerNight), { message: 'Pick a group, or give the new group a name and price' });
 
 export async function POST(request: NextRequest) {
-    const auth = await requireCrm();
+    const auth = await requireCrm({ caretakers: true });
     if ('error' in auth) return NextResponse.json({ error: auth.error }, { status: auth.status });
     const supabase = auth.adminClient!;
 
     const parsed = schema.safeParse(await request.json());
     if (!parsed.success) return NextResponse.json({ error: parsed.error.issues[0]?.message || 'Invalid input' }, { status: 400 });
     const body = parsed.data;
+    if (!inScope(auth.propertyIds, body.propertyId)) return NextResponse.json({ error: NOT_YOURS }, { status: 403 });
 
     const { data: units } = await supabase
         .from('rooms').select('id, property_id, room_type_id, unit_code, name, price_per_night').in('id', body.unitIds);

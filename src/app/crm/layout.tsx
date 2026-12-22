@@ -19,7 +19,7 @@ export default async function CrmLayout({ children }: { children: React.ReactNod
         .from('user_roles')
         .select('role')
         .eq('user_id', user.id)
-        .in('role', ['admin', 'customer_rep', 'caretaker'])
+        .in('role', ['admin', 'customer_rep'])
         .order('role')
         .limit(1)
         .maybeSingle();
@@ -34,7 +34,7 @@ export default async function CrmLayout({ children }: { children: React.ReactNod
                         9ja<span className="text-[#7ed957]">Rooms</span>
                     </Link>
                     <p className="text-[10.5px] font-semibold tracking-[0.18em] uppercase text-white/40 mt-1.5">
-                        {role.role === 'admin' ? 'Admin' : role.role === 'caretaker' ? 'Caretaker' : 'Customer Rep'} Console
+                        {role.role === 'admin' ? 'Admin' : 'Customer Rep'} Console
                     </p>
                 </div>
                 <SidebarNav visitors={visitors} />

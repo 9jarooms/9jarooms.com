@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { requireCrm } from '@/lib/auth/require-crm';
+import { inScope, NOT_YOURS } from '@/lib/auth/scope';
 import { audit } from '@/lib/booking/crm-ops';
 import { pushToAdmins } from '@/lib/push';
 import { z } from 'zod';
@@ -14,7 +15,7 @@ const patchSchema = z.object({
 });
 
 export async function PATCH(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
-    const auth = await requireCrm();
+    const auth = await requireCrm({ caretakers: true });
     if ('error' in auth) return NextResponse.json({ error: auth.error }, { status: auth.status });
     const supabase = auth.adminClient!;
     const { id } = await params;
@@ -22,6 +23,10 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
     const parsed = patchSchema.safeParse(await request.json());
     if (!parsed.success) return NextResponse.json({ error: 'Invalid input', details: parsed.error.format() }, { status: 400 });
     const body = parsed.data;
+    if (auth.propertyIds) {
+        const { data: own } = await supabase.from('rooms').select('property_id').eq('id', id).maybeSingle();
+        if (!inScope(auth.propertyIds, own?.property_id)) return NextResponse.json({ error: NOT_YOURS }, { status: 403 });
+    }
 
     const update: Record<string, unknown> = {};
     if (body.unitCode !== undefined) update.unit_code = body.unitCode || null;

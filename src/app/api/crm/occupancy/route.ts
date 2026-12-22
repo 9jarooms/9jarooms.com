@@ -9,5 +9,5 @@ export async function GET(request: NextRequest) {
     const sp = new URL(request.url).searchParams;
     const lagosToday = new Date(Date.now() + 60 * 60 * 1000).toISOString().slice(0, 10);
     const date = /^\d{4}-\d{2}-\d{2}$/.test(sp.get('date') || '') ? sp.get('date')! : lagosToday;
-    return NextResponse.json(await dailyLog(auth.adminClient, date, sp.get('propertyId')));
+    return NextResponse.json(await dailyLog(auth.adminClient, date, sp.get('propertyId'), auth.propertyIds));
 }

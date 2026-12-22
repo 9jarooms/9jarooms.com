@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
-import { requireOps } from '@/lib/auth/require-ops';
+import { requireOps, canAccessProperty } from '@/lib/auth/require-ops';
 import { staffDirectory, displayName } from '@/lib/staff-names';
 import { onlineBookingOpen } from '@/lib/booking/quote';
 import { checkStayDates, ONLINE_MAX_NIGHTS } from '@/lib/booking/limits';
@@ -22,7 +22,7 @@ export async function GET(request: NextRequest) {
     const range = checkStayDates(checkIn, checkOut, ONLINE_MAX_NIGHTS, LONG);
     if ('error' in range) return NextResponse.json({ error: range.error }, { status: 400 });
     try {
-        const rooms = await linkRooms(db);
+        const rooms = (await linkRooms(db)).filter(r => canAccessProperty(auth, r.propertyId));
         const [states, online, mine] = await Promise.all([
             roomStates(db, rooms.map(r => r.id), checkIn!, checkOut!), onlineBookingOpen(db), myLinks(db, auth.user.id),
         ]);
@@ -49,6 +49,7 @@ export async function POST(request: NextRequest) {
     try {
         const room = (await linkRooms(db)).find(r => r.id === roomId);
         if (!room) return NextResponse.json({ error: 'That is not a website room. Book it in the app as usual.' }, { status: 409 });
+        if (!canAccessProperty(auth, room.propertyId)) return NextResponse.json({ error: 'That building is not one of yours. Ask a customer rep or admin.' }, { status: 403 });
         if (room.problem) return NextResponse.json({ error: room.problem }, { status: 409 });
         // an admin can make one while payments are off, to test a real booking
         if (auth.role !== 'admin' && !(await onlineBookingOpen(db))) {

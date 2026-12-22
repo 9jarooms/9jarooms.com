@@ -1,5 +1,6 @@
 import type { User } from '@supabase/supabase-js';
 import { createServerClient, createAdminClient } from '@/lib/supabase/server';
+import { caretakerBuildings, inScope, type Scope } from './scope';
 
 export type OpsRole = 'admin' | 'customer_rep' | 'caretaker';
 
@@ -7,8 +8,8 @@ export interface OpsAuth {
     user: User;
     adminClient: ReturnType<typeof createAdminClient>;
     role: OpsRole;
-    // null = every property. Kept as an array for a future per-property scope.
-    propertyIds: string[] | null;
+    // null = every property (admins and reps); a caretaker has their own buildings only
+    propertyIds: Scope;
 }
 
 export type OpsAuthResult = OpsAuth | { error: string; status: number };
@@ -31,14 +32,12 @@ export async function requireOps(): Promise<OpsAuthResult> {
 
     if (have.has('admin')) return { user, adminClient, role: 'admin', propertyIds: null };
     if (have.has('customer_rep')) return { user, adminClient, role: 'customer_rep', propertyIds: null };
-    // Caretakers cover every 9jaRooms property (two people run the whole
-    // portfolio), so they are not scoped either — only their powers differ.
-    if (have.has('caretaker')) return { user, adminClient, role: 'caretaker', propertyIds: null };
+    // a caretaker sees only the buildings given to them (owner, 21 Dec 2026)
+    if (have.has('caretaker')) return { user, adminClient, role: 'caretaker', propertyIds: await caretakerBuildings(adminClient, user.id) };
 
     return { error: 'Forbidden: operations access required', status: 403 };
 }
 
 export function canAccessProperty(auth: OpsAuth, propertyId: string | null | undefined): boolean {
-    if (!propertyId) return false;
-    return auth.propertyIds === null || auth.propertyIds.includes(propertyId);
+    return !!propertyId && inScope(auth.propertyIds, propertyId);
 }

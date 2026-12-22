@@ -1,5 +1,6 @@
 import webpush from 'web-push';
 import type { createAdminClient } from '@/lib/supabase/server';
+import { staffForBuilding } from '@/lib/auth/scope';
 
 type Db = ReturnType<typeof createAdminClient>;
 let ready = false;
@@ -11,13 +12,16 @@ function setup() {
     return (ready = true);
 }
 
-// A notification on every staff phone that allowed them (lock screen, even with the app closed),
-// except the person who did it. Never throws: a failed notification must not undo a booking.
-export async function pushToStaff(supabase: Db, msg: { title: string; body: string; url?: string; tag?: string; exceptUserId?: string | null }) {
+// A notification on the phones of the staff who work with this building (every admin and rep, and the
+// building's own caretaker), lock screen, even with the app closed, except the person who did it. Never throws: a failed notification must not undo a booking.
+export async function pushToStaff(supabase: Db, propertyId: string | null | undefined, msg: { title: string; body: string; url?: string; tag?: string; exceptUserId?: string | null }) {
     try {
         if (!setup()) return;
-        const { data: staff } = await supabase.from('user_roles').select('user_id').in('role', ['admin', 'customer_rep', 'caretaker']);
-        const ids = [...new Set((staff || []).map(s => s.user_id))].filter(id => id !== msg.exceptUserId);
+        const [{ data: staff }, { data: building }] = await Promise.all([
+            supabase.from('user_roles').select('user_id, role').in('role', ['admin', 'customer_rep', 'caretaker']),
+            propertyId ? supabase.from('properties').select('caretaker_id').eq('id', propertyId).maybeSingle() : Promise.resolve({ data: null }),
+        ]);
+        const ids = staffForBuilding(staff || [], building?.caretaker_id ?? null).filter(id => id !== msg.exceptUserId);
         if (!ids.length) return;
         const { data: subs } = await supabase.from('push_subscriptions').select('id, endpoint, p256dh, auth').in('user_id', ids);
         const payload = JSON.stringify({ title: msg.title, body: msg.body, url: msg.url || '/dashboard', tag: msg.tag });
@@ -39,7 +43,7 @@ const naira = (n: unknown) => `₦${Math.round(Number(n || 0)).toLocaleString('e
 // "New booking" / "Room locked" notification for a booking, worded from the saved booking itself
 export async function pushBooking(supabase: Db, bookingId: string) {
     const { data: b } = await supabase.from('bookings')
-        .select('id, guest_name, status, total_amount, check_in, nights, created_by, client_ip, booking_source, expires_at, client_request_id, room:rooms(unit_code, name), property:properties(name)')
+        .select('id, property_id, guest_name, status, total_amount, check_in, nights, created_by, client_ip, booking_source, expires_at, client_request_id, room:rooms(unit_code, name), property:properties(name)')
         .eq('id', bookingId).single();
     if (!b || b.booking_source === 'maintenance') return;
     const room = (b as any).room, prop = (b as any).property;
@@ -50,7 +54,7 @@ export async function pushBooking(supabase: Db, bookingId: string) {
         who = u?.user?.app_metadata?.name || (u?.user?.email || '').split('@')[0] || 'Staff';
     }
     const lock = b.status === 'pending';
-    await pushToStaff(supabase, {
+    await pushToStaff(supabase, b.property_id, {
         title: String((b as any).client_request_id || '').startsWith('ext:') ? (lock ? 'Guest paying to extend their stay' : 'Stay extended (paid)') : lock ? `Room locked (${Math.max(Math.round((new Date(b.expires_at || Date.now()).getTime() - Date.now()) / 60000), 1)} min)` : b.created_by && !b.client_ip ? 'New booking' : 'New website booking (paid)',
         body: `${b.created_by ? `${who}${b.client_ip ? "'s link" : ''}: ` : ''}${b.guest_name} · ${where} · ${b.nights} night${b.nights === 1 ? '' : 's'} from ${b.check_in} · ${naira(b.total_amount)}`,
         url: '/dashboard?tab=bookings', tag: `booking-${b.id}`,
@@ -60,10 +64,10 @@ export async function pushBooking(supabase: Db, bookingId: string) {
 }
 
 export async function pushPayment(supabase: Db, bookingId: string, amount: number, method: string | null, recordedBy: string | null) {
-    const { data: b } = await supabase.from('bookings').select('guest_name, room:rooms(unit_code, name), property:properties(name)').eq('id', bookingId).single();
+    const { data: b } = await supabase.from('bookings').select('property_id, guest_name, room:rooms(unit_code, name), property:properties(name)').eq('id', bookingId).single();
     if (!b) return;
     const room = (b as any).room, prop = (b as any).property;
-    await pushToStaff(supabase, {
+    await pushToStaff(supabase, b.property_id, {
         title: amount < 0 ? 'Refund recorded' : 'Payment received',
         body: `${naira(Math.abs(amount))}${method ? ` ${method}` : ''} · ${b.guest_name} · ${room?.unit_code || room?.name || ''}${prop?.name ? `, ${prop.name}` : ''}`,
         url: '/dashboard?tab=bookings', tag: `pay-${bookingId}-${Date.now()}`, exceptUserId: recordedBy,

@@ -23,7 +23,7 @@ const schema = z.object({
 const LIVE = ['pending', 'confirmed', 'paid', 'checked_in'];
 
 export async function POST(request: NextRequest) {
-    const auth = await requireCrm();
+    const auth = await requireCrm({ caretakers: true });
     if ('error' in auth) return NextResponse.json({ error: auth.error }, { status: auth.status });
     // it changes which address upcoming guests are sent: admins and customer reps only
     if (auth.role === 'caretaker') return NextResponse.json({ error: 'Ask a customer rep or admin to move rooms between buildings' }, { status: 403 });

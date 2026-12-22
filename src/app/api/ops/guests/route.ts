@@ -12,13 +12,13 @@ export async function GET(request: NextRequest) {
     const digits = q.replace(/\D/g, '');
     const filters = [`guest_name.ilike.%${q}%`];
     if (digits.length >= 3) filters.push(`guest_phone.ilike.%${digits.slice(-10)}%`);
-    const { data } = await auth.adminClient.from('bookings')
+    let query = auth.adminClient.from('bookings')
         .select('guest_name, guest_phone, guest_email, check_in')
         .or(filters.join(','))
         .not('status', 'in', '(expired)')
-        .neq('booking_source', 'maintenance')
-        .order('check_in', { ascending: false })
-        .limit(80);
+        .neq('booking_source', 'maintenance');
+    if (auth.propertyIds) query = query.in('property_id', auth.propertyIds);   // a caretaker: guests of their own buildings
+    const { data } = await query.order('check_in', { ascending: false }).limit(80);
 
     // one entry per person (same phone, or same name when there is no phone), with their stay count
     const seen = new Map<string, { name: string; phone: string | null; email: string | null; stays: number; last: string }>();
