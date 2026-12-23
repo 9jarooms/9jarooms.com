@@ -77,6 +77,12 @@ export function fakeDb(seed: Record<string, Row[]>, pause = true) {
             lte: (c: string, v: any) => { filters.push(r => get(r, c) <= v); return q; },
             gt: (c: string, v: any) => { filters.push(r => get(r, c) > v); return q; },
             gte: (c: string, v: any) => { filters.push(r => get(r, c) >= v); return q; },
+            // case-blind match, % = anything (a backslash before % or _ means that character itself)
+            ilike: (c: string, v: string) => {
+                const re = new RegExp('^' + v.replace(/\\([%_\\])|[.*+?^${}()|[\]\\]|%|_/g, (m, lit) => lit ? lit.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') : m === '%' ? '.*' : m === '_' ? '.' : '\\' + m) + '$', 'i');
+                filters.push(r => re.test(String(get(r, c) ?? '')));
+                return q;
+            },
             or: (s: string) => {
                 const parts = s.split(',').map(p => p.match(/^(\w+)\.(eq|ilike)\.(.*)$/)!).filter(Boolean);
                 filters.push(r => parts.some(([, c, o, v]) => o === 'eq' ? String(r[c]) === v.replace(/"/g, '') : String(r[c] || '').toLowerCase().endsWith(v.replace(/%/g, '').toLowerCase())));

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { requireOps, canAccessProperty, type OpsAuth } from '@/lib/auth/require-ops';
 import { bookingUpdateSchema, getBookingDetail, updateBooking, opsResponse } from '@/lib/booking/crm-ops';
+import { renewalPlan } from '@/lib/booking/renew';
 
 // Load the booking's property/unit and make sure this user may touch it.
 async function loadScoped(auth: OpsAuth, id: string) {
@@ -24,7 +25,15 @@ export async function GET(_request: NextRequest, { params }: { params: Promise<{
     const scoped = await loadScoped(auth, id);
     if ('error' in scoped) return NextResponse.json({ error: scoped.error }, { status: scoped.status });
 
-    return opsResponse(await getBookingDetail(auth.adminClient, id));
+    const detail = await getBookingDetail(auth.adminClient, id);
+    if (!detail.ok) return opsResponse(detail);
+    // a guest already in a website room who pays the team directly: the sheet offers "Renew"
+    let renew: { checkIn: string; perNight: number } | null = null;
+    if (['checked_in', 'completed'].includes(detail.data.booking?.status)) {
+        const plan = await renewalPlan(auth.adminClient, id);
+        if (plan.ok) renew = { checkIn: plan.checkIn, perNight: plan.perNight };
+    }
+    return NextResponse.json({ ...detail.data, renew }, { status: detail.status });
 }
 
 export async function PATCH(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {

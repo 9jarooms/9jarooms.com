@@ -321,6 +321,10 @@ export async function updateBooking(supabase: Db, id: string, body: BookingUpdat
             if (webOnly && (intoWeb || longerInWeb)) {
                 if (!intoWeb && (['confirmed', 'paid', 'checked_in'].includes(booking.status) || (booking.status === 'completed' && booking.check_out === today)) && booking.paystack_reference) {
                     const extendLink = `${siteUrl()}/extend?ref=${encodeURIComponent(booking.paystack_reference)}`;
+                    // a guest who came through WhatsApp or walked in renews with the team (owner, 23 Dec 2026:
+                    // lib/booking/renew.ts); the extra nights are never added to this booking by hand
+                    const online = !!booking.client_ip || ((booking.booking_source || 'website') === 'website' && !booking.created_by);
+                    if (!online) return fail(`This is a website room, so extra nights are not added here. If the guest is already in the room and has paid you, tap "Renew (paid by transfer)" on this booking in Today. To pay online instead, they use this link (they enter their phone number): ${extendLink}`, 409);
                     return fail(`This is a website room: the guest extends and pays online. Send them this link (they enter their phone number): ${extendLink}`, 409);
                 }
                 const extra = longerInWeb && !intoWeb ? booking.check_out : checkIn;

@@ -88,7 +88,7 @@ export async function autoCheckoutWebsiteRooms(supabase: Db, now = new Date()): 
         const where = `${b.room?.unit_code || b.room?.name || ''}${b.property?.name ? `, ${b.property.name}` : ''}`;
         await pushToStaff(supabase, b.property_id, {
             title: 'Checked out automatically',
-            body: `${b.guest_name} · ${where}. The room is back on the website. Still staying? They can extend online: tap Extend in the app to get their link.`,
+            body: `${b.guest_name} · ${where}. The room is back on the website. Still staying? A guest who booked online extends online; one who pays you directly: open their booking and tap Renew.`,
             url: '/dashboard', tag: `auto-checkout-${b.id}`,
         }).catch(() => null);
         done++;

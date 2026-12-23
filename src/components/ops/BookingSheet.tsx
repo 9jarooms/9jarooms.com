@@ -2,7 +2,7 @@
 
 import { withFee } from '@/lib/booking/paystack-fee';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
-import { LogIn, LogOut, Banknote, CalendarDays, Pencil, ChevronDown, ChevronUp, Trash2, Ban, UserX, Share2, Unlock } from 'lucide-react';
+import { LogIn, LogOut, Banknote, CalendarDays, Pencil, ChevronDown, ChevronUp, Trash2, Ban, UserX, Share2, Unlock, RefreshCw } from 'lucide-react';
 import {
     Sheet, StatusPill, BigButton, Field, StayPicker, Chips, ContactButtons, inputCls,
     naira, balanceOf, owes, fmtDay, shiftIso, unitLabel, waLink, holdCountdown, useLiveUpdates, serverNow, ReceiptPicker, receiptLink, type OpsRole,
@@ -10,11 +10,14 @@ import {
 
 const PAY_METHODS = ['Cash', 'Bank Transfer', 'POS', 'Moniepoint', 'Other'];
 
-interface Detail { booking: any; payments: any[]; paid: number; units: any[]; viewingWith?: string | null; history?: { at: string; who: string; action: string; detail: any }[] }
+interface Detail { booking: any; payments: any[]; paid: number; units: any[]; viewingWith?: string | null;
+    // a guest already in a website room who pays the team directly can be renewed here (lib/booking/renew.ts)
+    renew?: { checkIn: string; perNight: number } | null; history?: { at: string; who: string; action: string; detail: any }[] }
 
 const HISTORY_LABEL: Record<string, string> = {
     payment_removed: 'removed a payment', refund: 'recorded a refund', total_changed: 'changed the price', agreed_price: 'set an agreed price',
     cancelled: 'cancelled the booking', no_show: 'marked no-show', commission_reassigned: 'changed who took the booking',
+    renewed_by_transfer: 'renewed the stay (paid by transfer)',
 };
 function historyDetail(h: { action: string; detail: any }) {
     const d = h.detail || {};
@@ -25,7 +28,7 @@ function historyDetail(h: { action: string; detail: any }) {
     if (h.action === 'agreed_price') return ` (standard ${n(d.standard)}, agreed ${n(d.agreed)})`;
     return '';
 }
-type Panel = 'none' | 'pay' | 'stay' | 'guest' | 'more';
+type Panel = 'none' | 'pay' | 'stay' | 'renew' | 'guest' | 'more';
 
 // Everything you can do to one booking, biggest buttons first:
 // check in / check out / take money, then change the stay, then details.
@@ -35,6 +38,7 @@ export default function BookingSheet({ bookingId, role, today, onClose, onChange
     const [data, setData] = useState<Detail | null>(null);
     const [error, setError] = useState<string | null>(null);
     const [busy, setBusy] = useState(false);
+    const [notice, setNotice] = useState<string | null>(null);
     const [panel, setPanel] = useState<Panel>('none');
     const [pay, setPay] = useState({ amount: '', method: '', reference: '' });   // no default method: staff say how it was paid
     const [stay, setStay] = useState({ unitId: '', checkIn: '', nights: 1, price: 'standard' as 'standard' | 'agreed' | 'keep', agreed: '' });
@@ -216,6 +220,7 @@ export default function BookingSheet({ bookingId, role, today, onClose, onChange
             onClose={onClose}
         >
             {error && <ErrorWithLink error={error} guestPhone={b.guest_phone} />}
+            {notice && <p className="text-[13px] text-green-800 bg-green-50 rounded-xl px-3 py-2">{notice}</p>}
 
             {/* money strip */}
             <div className="grid grid-cols-3 rounded-2xl border border-gray-200 divide-x divide-gray-200 text-center overflow-hidden">
@@ -316,6 +321,16 @@ export default function BookingSheet({ bookingId, role, today, onClose, onChange
                     <ReceiptPicker bookingId={bookingId} receipt={receipt} onChange={r => { payRequest.current = ''; setReceipt(r); }} />
                     <BigButton tone="amber" onClick={() => addPayment()} busy={busy}>Save payment</BigButton>
                 </div>
+            )}
+
+            {data.renew && (
+                <>
+                    <Row onClick={() => { setError(null); setNotice(null); toggle('renew'); }} icon={<RefreshCw size={18} />} label="Renew (paid by transfer)" open={panel === 'renew'} />
+                    {panel === 'renew' && (
+                        <RenewPanel bookingId={bookingId} renew={data.renew} guestName={b.guest_name} onError={setError}
+                            onDone={async msg => { setPanel('none'); setNotice(msg); await load(true); onChanged(); }} />
+                    )}
+                </>
             )}
 
             {!closed && (
@@ -434,6 +449,108 @@ function Row({ onClick, icon, label, open }: { onClick: () => void; icon: ReactN
             <span className="flex-1 text-left">{label}</span>
             {open ? <ChevronUp size={16} className="text-gray-400" /> : <ChevronDown size={16} className="text-gray-400" />}
         </button>
+    );
+}
+
+// Renew a guest who is already in a website room and paid the team directly. The extra nights become
+// a booking of their own, recorded paid in full; the admins are told every time.
+function RenewPanel({ bookingId, renew, guestName, onError, onDone }: {
+    bookingId: string; renew: { checkIn: string; perNight: number }; guestName: string;
+    onError: (e: string | null) => void; onDone: (message: string) => void;
+}) {
+    const [nights, setNights] = useState(1);
+    const [price, setPrice] = useState<'standard' | 'agreed'>('standard');
+    const [agreed, setAgreed] = useState('');
+    const [method, setMethod] = useState('');
+    const [reference, setReference] = useState('');
+    const [quote, setQuote] = useState<{ nights: number; standard: number } | null>(null);
+    const [busy, setBusy] = useState(false);
+    const n = Math.max(Math.round(Number(nights) || 0), 0);
+    const checkOut = n > 0 ? shiftIso(renew.checkIn, n) : '';
+
+    // the listed price of these nights, from the server (special dates and long-stay prices included)
+    useEffect(() => {
+        if (n < 1) return;
+        let off = false;
+        const t = setTimeout(async () => {
+            try {
+                const res = await fetch(`/api/ops/renew?bookingId=${bookingId}&nights=${n}`, { cache: 'no-store' });
+                const json = await res.json();
+                if (!off && res.ok) setQuote({ nights: n, standard: Number(json.standard) });
+            } catch { /* the save still checks the price */ }
+        }, 250);
+        return () => { off = true; clearTimeout(t); };
+    }, [bookingId, n]);
+
+    const standard = quote && quote.nights === n ? quote.standard : null;
+    const total = price === 'agreed' ? Math.round(Number(agreed) || 0) : standard;
+    const isTransfer = /transfer/i.test(method);
+
+    const save = async (force = false) => {
+        if (n < 1) { onError('Pick at least 1 more night'); return; }
+        if (!total || total <= 0) { onError(price === 'agreed' ? 'Type the total the guest paid for the extra nights' : 'The price is still loading. Wait a moment and try again.'); return; }
+        if (!method) { onError('Pick how it was paid'); return; }
+        if (isTransfer && !reference.trim()) { onError('Type the transfer reference from the bank alert or receipt'); return; }
+        if (!force && !confirm(`Renew ${guestName} for ${n} more night${n === 1 ? '' : 's'}, to ${fmtDay(checkOut)}, and record ${naira(total)} received by ${method}?`)) return;
+        setBusy(true); onError(null);
+        try {
+            const res = await fetch('/api/ops/renew', {
+                method: 'POST', headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    bookingId, nights: n, ...(price === 'agreed' ? { totalAmount: total } : {}),
+                    payment: { amount: total, method, reference: reference.trim() || null }, force,
+                }),
+            });
+            const json = await res.json();
+            if (!res.ok) {
+                // "looks like a transfer already recorded": ask, then send again on purpose
+                if (!force && json.warning === 'duplicate') {
+                    setBusy(false);
+                    if (confirm(`${json.error} Save it anyway?`)) return save(true);
+                    return;
+                }
+                onError(json.error || 'Could not renew'); return;
+            }
+            onDone(`Renewed: ${guestName} now stays to ${fmtDay(json.checkOut)}. The extra nights are their own booking, paid in full.`);
+        } catch {
+            onError('Network error — check your connection and try again');
+        } finally {
+            setBusy(false);
+        }
+    };
+
+    return (
+        <div className="rounded-2xl bg-green-50 border border-green-200 p-4 space-y-3">
+            <p className="text-[13px] text-green-900">
+                For a guest who is already in this room and has paid you directly. The extra nights start {fmtDay(renew.checkIn)}. Admins are told about every renewal, and it carries no commission.
+            </p>
+            <Field label="How many more nights?" hint={checkOut ? `New check-out: ${fmtDay(checkOut)}` : undefined}>
+                <input type="number" inputMode="numeric" min={1} max={60} className={inputCls} value={nights || ''}
+                    onChange={e => setNights(Math.min(Math.max(Math.round(Number(e.target.value) || 0), 0), 60))} />
+            </Field>
+            <Field label="Price for the extra nights">
+                <Chips value={price} onChange={v => setPrice(v as typeof price)} options={[
+                    { value: 'standard', label: standard != null ? `Listed price ${naira(standard)}` : 'Listed price' },
+                    { value: 'agreed', label: 'Agreed total' },
+                ]} />
+            </Field>
+            {price === 'agreed' && (
+                <Field label="Total the guest paid for the extra nights (₦)" hint={standard != null ? `The listed price would be ${naira(standard)}.` : undefined}>
+                    <input type="number" inputMode="numeric" min={0} className={inputCls} value={agreed} onChange={e => setAgreed(e.target.value)} autoFocus />
+                </Field>
+            )}
+            <Field label="How was it paid?">
+                <Chips options={PAY_METHODS.map(m => ({ value: m, label: m }))} value={method} onChange={setMethod} />
+            </Field>
+            {(isTransfer || /pos|moniepoint/i.test(method)) && (
+                <Field label={isTransfer ? 'Transfer reference (needed)' : 'Reference (optional)'} hint="The session ID from the bank alert or receipt. It stops one transfer being used for two bookings.">
+                    <input className={inputCls} value={reference} onChange={e => setReference(e.target.value)} autoComplete="off" />
+                </Field>
+            )}
+            <BigButton tone="dark" onClick={() => save()} busy={busy}>
+                {total && total > 0 ? `Save renewal · ${naira(total)} received` : 'Save renewal'}
+            </BigButton>
+        </div>
     );
 }
 
