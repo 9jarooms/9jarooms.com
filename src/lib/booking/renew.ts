@@ -78,12 +78,14 @@ export async function renewalPlan(db: Db, bookingId: string, today = lagosToday(
         return no('Renew is for a guest who is already in the room. Check them in first.');
     }
 
-    // nobody else may have been given the room since (a paid extension of this very stay included)
+    // nobody else may have been given the room since (a paid extension of this very stay included).
+    // "Since" counts from the day this stay began, not from its check-out date: a guest who left early
+    // keeps a check-out date in the future, and the next guest's stay starts before it.
     const [{ data: direct, error: e1 }, { data: via, error: e2 }] = await Promise.all([
         db.from('bookings').select('id, guest_name, check_in, check_out, client_request_id, booking_source')
-            .eq('room_id', prev.room_id).in('status', OPEN).gte('check_in', prev.check_out).lte('check_in', today),
+            .eq('room_id', prev.room_id).in('status', OPEN).gt('check_in', prev.check_in).lte('check_in', today),
         db.from('booking_rooms').select('booking:bookings!inner(id, guest_name, check_in, check_out, client_request_id, booking_source, status)')
-            .eq('room_id', prev.room_id).in('booking.status', OPEN).gte('booking.check_in', prev.check_out).lte('booking.check_in', today),
+            .eq('room_id', prev.room_id).in('booking.status', OPEN).gt('booking.check_in', prev.check_in).lte('booking.check_in', today),
     ]);
     // a read that failed must never look like "nobody else"
     if (e1 || e2) return no('Could not read the room\'s bookings. Try again.', 503);

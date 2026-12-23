@@ -190,6 +190,10 @@ describe('renew a guest already in a website room (paid by transfer)', () => {
         db.tables.bookings.push({ id: 'next', room_id: R(1), property_id: P, guest_name: 'Bola Next', status: 'completed', check_in: addDays(today, -3), check_out: addDays(today, -1), booking_source: 'whatsapp', created_by: 'musa' });
         const r = await renewByTransfer(db, 'first', { nights: 2, payment: paid(70000) }, OLIVE);
         expect(r).toMatchObject({ ok: false, error: expect.stringContaining('Bola Next has been booked into this room since') });
+        // a guest who left early still shows a check-out date ahead, and the next guest came before it
+        db = seed(ada({ status: 'completed', check_in: addDays(today, -6), check_out: addDays(today, 2) }));
+        db.tables.bookings.push({ id: 'next', room_id: R(1), property_id: P, guest_name: 'Bola Next', status: 'completed', check_in: addDays(today, -3), check_out: addDays(today, -2), booking_source: 'whatsapp', created_by: 'musa' });
+        expect(await renewalPlan(db, 'first')).toMatchObject({ ok: false, error: expect.stringContaining('Bola Next has been booked into this room since') });
     });
 
     it('one renewal at a time: a second one goes on the renewal itself, and two taps make one', async () => {
