@@ -43,6 +43,8 @@ const nextConfig: NextConfig = {
       // Area and dates come along; budget/standard/luxury filters are dropped (every room is affordable).
       { source: "/properties", has: [{ type: "query", key: "check_in", value: "(?<ci>\\d{4}-\\d{2}-\\d{2})" }, { type: "query", key: "check_out", value: "(?<co>\\d{4}-\\d{2}-\\d{2})" }], destination: "/rooms?in=:ci&out=:co", permanent: false },
       { source: "/properties", destination: "/rooms", permanent: false },
+      // the pay-online ad page is now the home page (owner, 22 Dec 2026); the ad's own tags come along
+      { source: "/lp", destination: "/", permanent: false },
     ];
   },
   async headers() {

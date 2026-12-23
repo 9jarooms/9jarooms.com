@@ -13,12 +13,16 @@ import Footer from '@/components/Footer';
 import LpVideo from '../lp/LpVideo';
 import LpBooking, { type LpRoom } from '../lp/LpBooking';
 import VisitTracker from './VisitTracker';
+import WaButton from './WaButton';
+import SameRoomType from '@/components/SameRoomType';
 
 // THE /stay SPLIT TEST (owner, 20 Dec 2026): one ad page for ALL our rooms, in two versions that are the
 // same page except for the last step:
 //   /stay       (mode 'whatsapp') the guest taps a room, a pop-up asks for the dates, and one more tap sends "I am looking for
 //               [room] from [dates], [N nights]" to the team on WhatsApp. Meta event: Lead.
-//   /lp         (mode 'book', only the website rooms) the pay-online page ads will use; Ref LP-B.
+//   /           THE HOME PAGE (mode 'book', only the website rooms, `site`), and the pay-online page the ads
+//               use since 22 Dec 2026; Ref WEB-B. It was at /lp, which now opens the home page. Its WhatsApp
+//               buttons open a pop-up first (WaSheet in LpBooking).
 //   /stay/book  (mode 'book') the guest picks dates and a room and pays here through Paystack.
 //               Meta event: Purchase (sent when the money is confirmed).
 // The sections follow the "lp" skill (promise, video, rooms, old vs new, 3 steps, promise, who it is
@@ -26,10 +30,7 @@ import VisitTracker from './VisitTracker';
 // its font, white header, photo hero, green strip, rounded white cards and dark green block. Rooms that
 // are not website rooms are shown on both pages and asked for on WhatsApp, never sold online.
 // /stay and /stay/book are not linked from the site and not indexed.
-// THE HOME PAGE (owner, 20 Dec 2026: "put the same as the main 9jaRooms website at .com"): 9jarooms.com
-// itself now shows the WhatsApp version (`site`), with the site's own menu and footer so guests, staff
-// and partners can still sign in and reach /rooms. Its WhatsApp messages carry Ref WEB-W, so the team
-// can tell a website visitor from an ad visitor (STAY-W).
+// `site` = the site's own menu and footer, so guests, staff and partners can still sign in and reach /rooms.
 
 const G = '#008737';          // 9jaRooms green (the site's green-500)
 const G_DARK = '#005A23';
@@ -58,7 +59,7 @@ const STUDIO_INCLUDES = [
 
 function Cta({ label, sub, center = true, dark = false }: { label: string; sub?: string; center?: boolean; dark?: boolean }) {
     return (
-        <div className={`mt-8 ${center ? 'text-center' : ''}`}>
+        <div className={`mt-8 w-full ${center ? 'text-center' : ''}`}>
             <a href="#rooms" className="btn-press inline-flex w-full max-w-[420px] items-center justify-center rounded-xl px-5 py-4 text-[15px] font-bold text-white transition-colors hover:bg-green-600" style={{ background: G }}>
                 {label}
             </a>
@@ -149,6 +150,8 @@ export default async function StayPage({ mode, site = false, only, tag }: { mode
     const page = tag?.page || (site ? 'home' : mode === 'book' ? 'stay-book' : 'stay-whatsapp');
     const refCode = tag?.ref || (site ? 'WEB-W' : mode === 'book' ? 'STAY-B' : 'STAY-W');
     const wa = waLink(whatsapp, `Hi 9jaRooms, I have a question about your rooms in Abuja. (Ref: ${refCode})`);
+    // the pay-online page: a WhatsApp tap opens the pop-up (slow replies, common worries, our promise) first
+    const gate = book && only === 'web' && rooms.length > 0;
     const cta = book ? 'Check my dates and book' : 'See the rooms';
     const ctaSub = book ? 'See every room that is free and pay here in two minutes.' : 'Choose a room and tell us your dates. It goes to us on WhatsApp, already typed in.';
     // the monthly price, where a room has one (owner, 22 Dec 2026: 30 nights in a ₦35,000 studio is ₦840,000)
@@ -160,10 +163,12 @@ export default async function StayPage({ mode, site = false, only, tag }: { mode
         : ' Ask us on WhatsApp for the price of a long stay.';
 
 
+    // a guest on the pay page books a room TYPE, so its photos are never sold as "the" room they will get
+    const PHOTOS = gate ? 'Real photos of our rooms' : 'Real photos of the real room';
     const COMPARE: [string, string][] = [
         ['₦50,000 or more a night', `From ${FROM} a night`],
         ['A caution fee on top', 'No caution fee. No hidden charges.'],
-        ['Photos you cannot trust', 'Real photos of the real room'],
+        ['Photos you cannot trust', PHOTOS],
         ['Unhappy? You are stuck with it', 'Unhappy? Tell us within 1 hour of arriving'],
         ['Nobody to call when you land', 'A caretaker you can call or WhatsApp'],
     ];
@@ -180,6 +185,7 @@ export default async function StayPage({ mode, site = false, only, tag }: { mode
 
     const FAQ: [string, string][] = [
         ['What kinds of rooms do you have?', 'Private studios, with your own kitchenette and bathroom, and single rooms, which cost less and share a kitchen and sitting area. Each room on this page says which one it is.'],
+        ['Do I get the exact room in the photos?', 'You book a room type, not one exact room. We can have ten studios in the same place, and they have the same furniture, the same finish and the same price. We give you a free one. The layout, the size or the floor may differ a little.'],
         ['Is there a caution fee?', 'No. No caution fee and no hidden charges. The price you see for your dates is the price of the room.'],
         ['Where are the rooms?', 'In Garki (Area 2 and Area 3), Kaura, Wuye and Wuse 2. Each room shows its area. You get the full address and your caretaker’s phone number once you pay.'],
         ['What if I do not like the room?', 'Check the room when you arrive. If you are not happy, tell us within 1 hour. We move you to another room of the same kind if one is free. If you would rather leave, we refund you. The terms are just below.'],
@@ -193,11 +199,11 @@ export default async function StayPage({ mode, site = false, only, tag }: { mode
         ...(book ? [['Can I book a room for today?', 'Not online. Online booking starts from tomorrow. If you need a room today, message us on WhatsApp and we will check which rooms are free.'] as [string, string]] : []),
         ['Does picking dates hold the room for me?', 'No. A room is held only when it is paid for. If two people want the same dates, the first to pay gets it.'],
         ['Can I stay for a few weeks or a month?', (book ? 'Yes, for as long as you like. Pick your dates on this page and pay online.' : 'Yes, for as long as you like. Send us your dates on WhatsApp.') + monthLine],
-        ['I would rather talk to someone first.', 'No problem. Tap any WhatsApp link on this page and ask us anything.'],
+        ['I would rather talk to someone first.', 'No problem. Tap any WhatsApp ' + (gate ? 'button on this page and ask us anything. We get a lot of messages every day, so our reply can be slow. You do not have to wait for it to book here.' : 'link on this page and ask us anything.')],
     ];
 
 
-    const trust = ['No caution fee', 'Solar power, no NEPA wahala', 'Move-or-refund promise', '80+ rooms across Abuja', 'Real photos of the real room', `From ${FROM} a night`];
+    const trust = ['No caution fee', 'Solar power, no NEPA wahala', 'Move-or-refund promise', '80+ rooms across Abuja', PHOTOS, `From ${FROM} a night`];
     const trustRepeated = [...trust, ...trust];
 
     return (
@@ -227,13 +233,15 @@ export default async function StayPage({ mode, site = false, only, tag }: { mode
                         <h1 className="mb-4 text-[34px] font-bold leading-[1.08] tracking-tight text-white sm:text-5xl lg:text-6xl">
                             Affordable rooms in Abuja,<br className="hidden sm:block" /> from {FROM} a night.
                         </h1>
-                        <p className="mb-6 max-w-md text-[15px] text-white/75 sm:text-base">No caution fee. No hidden charges. Real photos of the real room, in {areas.size || 5} areas of Abuja.</p>
+                        <p className="mb-6 max-w-md text-[15px] text-white/75 sm:text-base">No caution fee. No hidden charges. {PHOTOS}, in {areas.size || 5} areas of Abuja.</p>
                         <div className="mb-2 flex flex-wrap justify-center gap-2">
                             <span className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-bold leading-none" style={{ background: LIME, color: INK }}><ShieldCheck size={13} strokeWidth={2.5} /> Move-or-refund promise</span>
                             <span className="inline-flex items-center gap-1 rounded-full bg-white/95 px-2.5 py-1 text-[11px] font-bold leading-none text-green-800"><BadgeCheck size={13} strokeWidth={2.5} /> No caution fee</span>
                             <span className="inline-flex items-center gap-1 rounded-full bg-white/95 px-2.5 py-1 text-[11px] font-bold leading-none text-green-800"><Sun size={13} strokeWidth={2.5} /> Solar power</span>
                         </div>
-                        <Cta label={cta} sub={ctaSub} dark />
+                        <Cta label={cta} sub={gate ? undefined : ctaSub} dark />
+                        {gate && <WaButton href={wa} className="btn-press mt-3 inline-flex w-full max-w-[420px] items-center justify-center gap-2 rounded-xl border border-white/60 bg-black/25 px-5 py-3.5 text-[15px] font-bold text-white backdrop-blur-sm transition-colors hover:bg-black/45">Chat with us on WhatsApp</WaButton>}
+                        {gate && <p className="mt-2.5 text-[13px] text-white/65">{ctaSub}</p>}
                     </div>
                     <div className="absolute bottom-0 left-0 right-0 h-16 bg-gradient-to-t from-[#fafaf8] to-transparent" />
                 </section>
@@ -256,7 +264,7 @@ export default async function StayPage({ mode, site = false, only, tag }: { mode
                         <div className="order-2 md:order-1">
                             <p className={KICKER}>Watch this first</p>
                             <h2 className={H2}>“Is this a scam?” We hear it a lot.</h2>
-                            <p className="mt-3 text-[15px] leading-relaxed text-gray-500">People see our prices and think it is too good to be true. So we show you the real room, the real price, and everything you get. 37 seconds. Tap the video for sound.</p>
+                            <p className="mt-3 text-[15px] leading-relaxed text-gray-500">People see our prices and think it is too good to be true. So we show you {gate ? 'one of our real rooms' : 'the real room'}, the real price, and everything you get. 37 seconds. Tap the video for sound.</p>
                             <Ticks items={['Your own room, clean and private', 'No caution fee, nothing extra at check-out', 'A caretaker you can call or WhatsApp']} />
                         </div>
                         <div className="order-1 mx-auto w-full max-w-[340px] md:order-2">
@@ -274,13 +282,18 @@ export default async function StayPage({ mode, site = false, only, tag }: { mode
                             : 'Tap “Book on WhatsApp” on a room and tell us your dates. Your message is typed in for you. We reply with your payment link.'}
                     </p>
                     {rooms.length > 0 ? (
-                        <LpBooking rooms={rooms} whatsapp={whatsapp} accent={G} accentDark={G_DARK} today={today} online={online} mode={book ? 'book' : 'whatsapp'} page={page} refCode={refCode} look="site" />
+                        <LpBooking rooms={rooms} whatsapp={whatsapp} accent={G} accentDark={G_DARK} today={today} online={online} mode={book ? 'book' : 'whatsapp'} page={page} refCode={refCode} look="site" gate={gate} />
                     ) : (
                         <div className="mt-6 max-w-[560px] rounded-2xl border border-gray-100 bg-white px-5 py-7 text-center">
                             <p className="text-[15px] text-gray-600">Send us your dates and we will book you in.</p>
                             <a href={wa} target="_blank" rel="noopener noreferrer" className="btn-press mt-4 inline-flex w-full items-center justify-center rounded-xl px-4 py-4 text-[15px] font-bold text-white" style={{ background: G }}>Book on WhatsApp</a>
                         </div>
                     )}
+                    {/* what a guest is paying for: a type of room, not one exact room */}
+                    {gate && <div id="room-type" data-sec="room-type" className="scroll-mt-20 pt-8 md:pt-10">
+                        <SameRoomType title="You are booking a room type, not one exact room."
+                            note="For example, we can have ten studios in the same place. Inside, they look the same. You pay for the type, and we give you a free room of that type for your dates. If you are not happy with it when you arrive, tell us within 1 hour and our move-or-refund promise covers you." />
+                    </div>}
                 </section>
 
                 {/* the site's stats strip */}
@@ -395,7 +408,8 @@ export default async function StayPage({ mode, site = false, only, tag }: { mode
                             <p className="mt-2 text-[15px] leading-relaxed text-gray-800">{book ? 'Pick your dates now.' : 'Choose your room now.'} A clean, private room from {FROM} a night, no caution fee, a caretaker to call, and the move-or-refund promise.</p>
                         </div>
                     </div>
-                    <Cta label={cta} sub={ctaSub} />
+                    <Cta label={cta} sub={gate ? undefined : ctaSub} />
+                    {gate && <div className="mt-3 text-center"><WaButton href={wa} className="btn-press inline-flex w-full max-w-[420px] items-center justify-center gap-2 rounded-xl border-2 border-green-600 bg-white px-5 py-3.5 text-[15px] font-bold text-green-700 transition-colors hover:bg-green-50">Chat with us on WhatsApp</WaButton></div>}
                 </section>
             </main>
 
@@ -410,8 +424,9 @@ export default async function StayPage({ mode, site = false, only, tag }: { mode
             <VisitTracker page={page} />
 
             {/* sticky button on phones */}
-            <div data-sec="sticky" className="fixed inset-x-0 bottom-0 z-40 border-t border-black/[0.06] bg-white/95 px-3 py-2.5 backdrop-blur-md sm:hidden">
-                <a href="#rooms" className="btn-press block rounded-xl py-3.5 text-center text-[15px] font-bold text-white" style={{ background: G }}>See the rooms · from {FROM}</a>
+            <div data-sec="sticky" className="fixed inset-x-0 bottom-0 z-40 flex gap-2 border-t border-black/[0.06] bg-white/95 px-3 py-2.5 backdrop-blur-md sm:hidden">
+                {gate && <WaButton href={wa} icon={17} className="btn-press inline-flex shrink-0 items-center gap-1.5 rounded-xl border-2 border-green-600 bg-white px-3 text-[14px] font-bold text-green-700">WhatsApp</WaButton>}
+                <a href="#rooms" className="btn-press block min-w-0 flex-1 rounded-xl py-3.5 text-center text-[15px] font-bold text-white" style={{ background: G }}>{gate ? `Book from ${FROM}` : `See the rooms · from ${FROM}`}</a>
             </div>
         </div>
     );

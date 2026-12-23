@@ -22,7 +22,7 @@ const FALLBACK = `## Our promise to you
 - If you would rather leave, we refund you in full. A guest who stays in the room is not refunded.
 
 ## Rooms
-- You book a room type. Every room of that type is the same: same furniture, same finish, same price. We give you a free room of the type you booked.
+- You book a room type. Every room of that type is the same: same furniture, same finish, same price. The layout, the size and the floor can differ a little. We give you a free room of the type you booked.
 - The exact address is sent to you as soon as you pay, by email and on WhatsApp.
 - Check-in and check-out times are shown on each room's page and in your confirmation.
 

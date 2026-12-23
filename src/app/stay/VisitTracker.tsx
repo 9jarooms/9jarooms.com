@@ -70,7 +70,8 @@ export default function VisitTracker({ page }: { page: string }) {
             const href = el.getAttribute('href') || '';
             const label = el.tagName === 'VIDEO' ? 'The video' : (el.getAttribute('aria-label') || el.innerText || '').replace(/\s+/g, ' ').trim().replace(/\s[+\u2212\u2013-]$/, '');
             if (/^\d{1,2}$/.test(label)) return;            // a calendar day: the 'dates' event says what they chose
-            const k = /wa\.me|whatsapp\.com/.test(href) ? 'wa' : href.startsWith('tel:') ? 'call' : el.tagName === 'SUMMARY' ? 'faq' : el.tagName === 'VIDEO' ? 'video' : href.startsWith('#') ? 'jump' : el.tagName === 'A' ? 'link' : 'btn';
+            // a WhatsApp button that opens our pop-up first is a button tap; the pop-up's own link is the WhatsApp tap
+            const k = el.dataset.wa === 'ask' ? 'btn' : /wa\.me|whatsapp\.com/.test(href) ? 'wa' : href.startsWith('tel:') ? 'call' : el.tagName === 'SUMMARY' ? 'faq' : el.tagName === 'VIDEO' ? 'video' : href.startsWith('#') ? 'jump' : el.tagName === 'A' ? 'link' : 'btn';
             push(k, label || (k === 'wa' ? 'WhatsApp' : k === 'call' ? 'Call' : 'Button'), where(el));
         };
         // a form field was touched: which one, never what went into it

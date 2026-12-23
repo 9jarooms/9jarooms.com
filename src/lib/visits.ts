@@ -30,10 +30,10 @@ export type Visit = {
 export type VisitRow = { id: string; at: string; detail: Visit };
 
 export const SECTIONS: [string, string][] = [
-    ['hero', 'Top of the page'], ['video', 'The video'], ['rooms', 'Dates and rooms'], ['stats', 'Numbers strip'],
+    ['hero', 'Top of the page'], ['video', 'The video'], ['rooms', 'Dates and rooms'], ['room-type', 'Room type explained'], ['stats', 'Numbers strip'],
     ['compare', 'Hotel vs 9jaRooms'], ['steps', 'How it works'], ['promise', 'Our promise'], ['faq', 'Questions and terms'], ['close', 'Last call to book'],
 ];
-export const PAGES: Record<string, string> = { home: 'Home page', 'stay-whatsapp': '/stay (WhatsApp)', 'stay-book': '/stay/book (pay online)', lp: '/lp (pay online)' };
+export const PAGES: Record<string, string> = { home: 'Home page', 'stay-whatsapp': '/stay (WhatsApp)', 'stay-book': '/stay/book (pay online)', lp: '/lp (pay online, until 22 Dec)' };
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 export const BOT = /bot|crawl|spider|slurp|headless|lighthouse|facebookexternalhit|pingdom|uptime|monitor|preview|scrape|curl|wget|python|axios|node-fetch/i;

@@ -4,10 +4,11 @@ import { Suspense, useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import { addDays, format } from 'date-fns';
-import { Check, MapPin, Phone, MessageCircle, ShieldCheck, Layers, Clock } from 'lucide-react';
+import { Check, MapPin, Phone, MessageCircle, ShieldCheck, Clock } from 'lucide-react';
 import PropertyGallery from '@/components/PropertyGallery';
 import BookingCalendar from '@/components/BookingCalendar';
 import GroupCard from '@/components/GroupCard';
+import SameRoomType from '@/components/SameRoomType';
 import type { RoomGroup } from '@/lib/groups';
 import { CALENDAR_DAYS, applyDiscount, nearDeal } from '@/lib/booking/limits';
 import AreaMapLazy from '@/components/AreaMapLazy';
@@ -125,15 +126,8 @@ export default function GroupClient({ group, others, fullNights, roomNights, con
                         {group.summary && <p className="mt-4 text-[15.5px] leading-relaxed text-gray-700">{group.summary}</p>}
 
                         {/* SAME ROOM TYPE: every room in the group is the same; only small things differ */}
-                        <div className="mt-6 rounded-2xl border-2 border-green-600 bg-white p-5 shadow-sm">
-                            <div className="flex items-center gap-3">
-                                <span className="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-green-600 text-white"><Layers size={22} strokeWidth={2.3} /></span>
-                                <div>
-                                    <p className="text-[12px] font-bold uppercase tracking-[0.14em] text-green-700">One room type</p>
-                                    <p className="text-[20px] sm:text-[22px] font-bold leading-tight text-gray-900">Every room in this group is the same.</p>
-                                </div>
-                            </div>
-
+                        <SameRoomType className="mt-6" title="Every room in this group is the same."
+                            note="You book the room type, not one exact room, and we give you a free room of that type. The photos show rooms from this group, so yours will look like them.">
                             {group.images.length >= 3 && (
                                 <div className="mt-4 grid grid-cols-3 gap-2">
                                     {group.images.slice(0, 3).map((src, i) => (
@@ -145,30 +139,7 @@ export default function GroupClient({ group, others, fullNights, roomNights, con
                                     ))}
                                 </div>
                             )}
-
-                            <div className="mt-4 grid gap-3 sm:grid-cols-2">
-                                <div className="rounded-xl bg-green-50 p-4">
-                                    <p className="text-[14.5px] font-bold text-green-900">Always the same</p>
-                                    <ul className="mt-2 space-y-1.5 text-[14.5px] text-gray-800">
-                                        {['The furniture and the bed', 'The finish and the colours', 'Everything included', 'The price'].map(x => (
-                                            <li key={x} className="flex items-center gap-2"><Check size={16} strokeWidth={3} className="shrink-0 text-green-600" /> {x}</li>
-                                        ))}
-                                    </ul>
-                                </div>
-                                <div className="rounded-xl bg-amber-50 p-4">
-                                    <p className="text-[14.5px] font-bold text-amber-900">May differ slightly</p>
-                                    <ul className="mt-2 space-y-1.5 text-[14.5px] text-gray-800">
-                                        {['The layout (where the bed or door is)', 'The floor or the view'].map(x => (
-                                            <li key={x} className="flex items-center gap-2"><span className="grid h-4 w-4 shrink-0 place-items-center text-[15px] font-bold leading-none text-amber-600">≈</span> {x}</li>
-                                        ))}
-                                    </ul>
-                                </div>
-                            </div>
-
-                            <p className="mt-4 text-[14.5px] leading-relaxed text-gray-700">
-                                You book the room type, and we give you a free room of that type. The photos show rooms from this group, so yours will look like them.
-                            </p>
-                        </div>
+                        </SameRoomType>
 
                         {/* Arrival promise: the guest's main worry, answered first */}
                         <div className="mt-6 overflow-hidden rounded-2xl border-2 border-[#9BE870] bg-[#0c1a0e] text-white">
